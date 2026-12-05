@@ -5,10 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 <meta name="color-scheme" content="light dark"/>
 <link rel="icon" href="data:,"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&display=swap" rel="stylesheet"/>
 <title>Cartas do Caos</title>
 <style>
-:root{--bg:#fff;--text:#111;--muted:#6b7280;--line:#e7e7e7;--surface:#f7f7f5;--card:#fff;--accent:#111;--accent-text:#fff;--scroll-thumb:#9ca3af}
-@media(prefers-color-scheme:dark){:root{--bg:#111113;--text:#f5f5f2;--muted:#a1a1aa;--line:#2a2a2e;--surface:#1c1c1f;--card:#1c1c1f;--accent:#fff;--accent-text:#111;--scroll-thumb:#52525b}}
+:root{--bg:#e8ebee;--bgdot:rgba(21,23,28,.08);--text:#15171c;--muted:#5d6672;--line:#d3d9de;--panel:#fff;--panel2:#eef1f4;--accent:#e0342b;--accent2:#bc241b;--accent-text:#fff;--paper:#fff;--paper2:#f4f4f1;--paper-text:#17191d;--paper-muted:#9a9da0;--ink:#101114;--ink2:#202129;--inkline:#34353f;--green:#16a34a;--greenbg:#e8f8ed;--shadow:0 1px 2px rgba(16,17,20,.06),0 12px 26px -14px rgba(16,17,20,.28);--cardshadow:0 1px 2px rgba(16,17,20,.10),0 10px 20px -10px rgba(16,17,20,.30);--scroll-thumb:#9aa3ab}
+@media(prefers-color-scheme:dark){:root{--bg:#0b0c0f;--bgdot:rgba(255,255,255,.055);--text:#f4f4f1;--muted:#9aa1ab;--line:#26282f;--panel:#17181d;--panel2:#1e1f26;--accent:#f0473a;--accent2:#cf3125;--paper:#faf9f6;--paper2:#efeee9;--ink:#17181d;--ink2:#23242c;--inkline:#36373f;--shadow:0 1px 2px rgba(0,0,0,.45),0 14px 28px -14px rgba(0,0,0,.65);--cardshadow:0 1px 2px rgba(0,0,0,.5),0 12px 22px -10px rgba(0,0,0,.6);--scroll-thumb:#4b4e57}}
 *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
 *::-webkit-scrollbar{width:6px;height:6px}
 *::-webkit-scrollbar-track{background:transparent}
@@ -16,149 +19,189 @@
 /* Cartas sem barra: rolagem por toque continua, mas nenhuma barra aparece nas cartas */
 .wcard,.sub,.black,.hand,#submissions,#resultBox{scrollbar-width:none!important;-ms-overflow-style:none!important}
 .wcard::-webkit-scrollbar,.sub::-webkit-scrollbar,.black::-webkit-scrollbar,.hand::-webkit-scrollbar,#submissions::-webkit-scrollbar,#resultBox::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
-html,body{height:100%;overflow:hidden;margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+html,body{height:100%;overflow:hidden;margin:0;background:var(--bg);background-image:radial-gradient(var(--bgdot) 1px,transparent 1.3px);background-size:22px 22px;color:var(--text);font-family:'Bricolage Grotesque',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
 button,input,select{font:inherit}button{cursor:pointer;min-height:42px}
-.wrap{max-width:560px;margin:0 auto;padding:calc(10px + env(safe-area-inset-top,0px)) 16px calc(20px + env(safe-area-inset-bottom,0px));height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
-header{padding:0 0 6px;flex-shrink:0}header b{font-size:13px;letter-spacing:-.02em}header span{color:var(--muted);font-size:13px}
-h1{font-size:clamp(24px,6.5vw,32px);line-height:1.05;letter-spacing:-.03em;margin:0 0 6px;font-weight:800}
-h2{font-size:21px;letter-spacing:-.02em;margin:0 0 3px}
-h3{font-size:13px;margin:6px 0 4px}
-p{color:var(--muted);line-height:1.4;margin:0;font-size:13.5px}
-.lead{font-size:14.5px}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg.ic{width:18px;height:18px;flex-shrink:0;vertical-align:-3px;margin-right:7px}
+.wrap{max-width:600px;margin:0 auto;padding:calc(12px + env(safe-area-inset-top,0px)) 16px calc(20px + env(safe-area-inset-bottom,0px));height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+header{padding:0 0 8px;flex-shrink:0;display:flex;align-items:center;gap:8px}
+header b{font-size:13px;font-weight:800;letter-spacing:.14em;text-transform:uppercase}
+.badge18{background:var(--accent);color:#fff;font-size:10px;font-weight:800;letter-spacing:.06em;padding:2px 6px;border-radius:6px}
+h1{font-size:clamp(30px,7.5vw,42px);line-height:1.02;letter-spacing:-.03em;margin:0 0 8px;font-weight:800;text-align:center}
+h1 .hl{color:var(--accent)}
+h2{font-size:24px;letter-spacing:-.02em;margin:0 0 4px;font-weight:800}
+h3{font-size:12px;margin:8px 0 5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+p{color:var(--muted);line-height:1.45;margin:0;font-size:13.5px}
+.lead{font-size:15px;text-align:center;max-width:430px;margin:0 auto}
+.sub2{margin-bottom:14px}
+.center{text-align:center}
 .screen{display:none}.screen.active{display:flex;flex-direction:column;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 .screen.active>*{flex-shrink:0}
-.stack{display:grid;gap:6px;margin-top:10px}
-.btn{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:11px;padding:9px 13px;font-weight:600;width:100%;min-height:42px}
-.btn-primary{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
-.btn:disabled{opacity:.4}
+.stack{display:grid;gap:8px;margin-top:14px}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:13px;padding:10px 14px;font-weight:700;width:100%;min-height:46px;box-shadow:var(--shadow);display:flex;align-items:center;justify-content:center;transition:transform .12s ease,filter .12s ease}
+.btn:active{transform:scale(.98)}
+.btn-primary{background:linear-gradient(180deg,var(--accent),var(--accent2));color:var(--accent-text);border-color:transparent;box-shadow:0 8px 18px -8px var(--accent)}
+.btn:disabled{opacity:.4;box-shadow:none}
 .btn-small{width:auto;min-height:36px;padding:6px 11px;font-size:13px}
-.link{background:none;border:none;color:var(--muted);text-decoration:underline;text-underline-offset:3px;width:100%;min-height:32px;padding:3px}
-.example{margin-top:10px;border:1px solid var(--line);border-radius:11px;padding:10px 12px;background:var(--surface);font-size:13.5px;line-height:1.4}
-.example small{display:block;color:var(--muted);margin-bottom:3px;font-size:11px;text-transform:uppercase;letter-spacing:.08em}
-.how{margin-top:auto;padding-top:10px;font-size:12.5px;color:var(--muted);line-height:1.45}
+.link{background:none;border:none;color:var(--muted);text-decoration:underline;text-underline-offset:3px;width:100%;min-height:32px;padding:3px;font-weight:600}
+.link.back{text-align:left;width:auto;padding:0;display:inline-flex;align-items:center;text-decoration:none;font-weight:700;color:var(--text)}
+.link.back svg{width:18px;height:18px;margin-right:2px}
+.fan{position:relative;width:min(330px,88vw);height:196px;margin:6px auto 14px;flex-shrink:0}
+.fan-black{position:absolute;left:0;top:0;width:74%;min-height:158px;background:linear-gradient(150deg,var(--ink2),var(--ink));color:#f5f5f2;border:1px solid var(--inkline);border-radius:16px;box-shadow:var(--cardshadow);padding:30px 15px 14px;font-size:16.5px;font-weight:700;line-height:1.28;letter-spacing:-.01em;transform:rotate(-5deg)}
+.fan-black::before{content:'CARTA PRETA';position:absolute;top:11px;left:15px;font-size:8.5px;font-weight:800;letter-spacing:.24em;color:rgba(255,255,255,.45)}
+.fan-black::after{content:'CARTAS DO CAOS';position:absolute;bottom:10px;right:14px;font-size:8px;font-weight:800;letter-spacing:.2em;color:rgba(255,255,255,.35)}
+.fan-white{position:absolute;right:0;bottom:0;width:57%;min-height:112px;background:linear-gradient(180deg,var(--paper),var(--paper2));color:var(--paper-text);border:1px solid #e3e3de;border-radius:16px;box-shadow:var(--cardshadow);padding:13px 13px 20px;font-size:16px;font-weight:700;line-height:1.25;transform:rotate(6deg)}
+.fan-white::after{content:'CARTAS DO CAOS';position:absolute;left:13px;bottom:8px;font-size:7.5px;font-weight:800;letter-spacing:.2em;color:var(--paper-muted)}
+.steps{display:flex;gap:8px;margin-top:22px}
+.step{flex:1;display:flex;flex-direction:column;align-items:center;gap:7px;text-align:center;font-size:11.5px;font-weight:600;color:var(--muted);line-height:1.3}
+.step .ic{width:38px;height:38px;border-radius:50%;background:var(--panel);border:1px solid var(--line);display:grid;place-items:center;color:var(--accent);box-shadow:var(--shadow)}
+.step .ic svg{width:19px;height:19px}
+.fineprint{text-align:center;font-size:12px;margin-top:10px;line-height:1.45}
 form{display:flex;flex-direction:column;width:100%}
 form>*{flex-shrink:0}
-.field{display:grid;gap:3px;font-size:13px;font-weight:600;margin-bottom:8px}
-.field span{color:var(--muted);font-weight:400;font-size:12px}
-input,select{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:8px 11px;outline:none;min-height:40px}
-input:focus{border-color:var(--text)}
-.seg{display:flex;gap:6px;margin:3px 0 10px}
-.seg button{flex:1;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:10px;font-weight:600;min-height:38px;padding:5px 6px}
-.seg button.sel{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
-.code{font-size:26px;font-weight:800;letter-spacing:.12em;text-align:center;padding:8px;border:1px solid var(--line);border-radius:11px;margin:6px 0 2px}
+.field{display:grid;gap:4px;font-size:13.5px;font-weight:700;margin-bottom:10px}
+.field span{color:var(--muted);font-weight:500;font-size:12px}
+input,select{width:100%;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:12px;padding:10px 12px;outline:none;min-height:44px;box-shadow:var(--shadow)}
+input:focus{border-color:var(--accent)}
+.seg{display:flex;gap:4px;margin:4px 0 12px;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:4px}
+.seg button{flex:1;border:none;background:transparent;color:var(--muted);border-radius:999px;font-weight:700;min-height:36px;padding:5px 6px}
+.seg button.sel{background:var(--accent);color:#fff;box-shadow:0 3px 8px -3px var(--accent)}
+.code{font-size:34px;font-weight:800;letter-spacing:.3em;text-indent:.3em;text-align:center;padding:14px 8px;border:1.5px dashed var(--line);background:var(--panel);border-radius:16px;margin:8px 0 4px;box-shadow:var(--shadow)}
 .players{display:grid;gap:0;align-content:start;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;min-height:0}
 #screen-lobby .players{flex:1 1 auto}
-#screen-lobby>p:last-of-type{font-size:12px!important;line-height:1.4;margin-top:8px!important}
 #screen-end .players{flex:0 1 auto}
-.player{display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--line);font-size:13.5px;gap:8px}
+.player{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px;font-weight:600;gap:8px}
 .player:last-child{border-bottom:none}
-.dot{width:24px;height:24px;border-radius:50%;display:inline-grid;place-items:center;font-weight:700;font-size:11px;color:#111;margin-right:7px;vertical-align:middle;flex-shrink:0}
-.scores{display:flex;gap:5px;flex-wrap:wrap;margin:4px 0 6px;flex-shrink:0}
-.chip{border:1px solid var(--line);border-radius:999px;padding:3px 8px;font-size:11.5px;white-space:nowrap}
-.black{background:#111;color:#fff;border-radius:13px;padding:10px 12px;font-size:clamp(14px,4.2vw,18px);line-height:1.2;font-weight:700;letter-spacing:-.01em;flex-shrink:1;overflow:hidden;max-height:22dvh;display:flex;align-items:center}
-@media(prefers-color-scheme:dark){.black{background:#fff;color:#111}}
+.dot{width:30px;height:30px;border-radius:50%;display:inline-grid;place-items:center;font-weight:800;font-size:13px;color:#141414;margin-right:9px;vertical-align:middle;flex-shrink:0;box-shadow:inset 0 0 0 2px rgba(255,255,255,.35)}
+.scores{display:flex;gap:5px;flex-wrap:wrap;margin:6px 0 8px;flex-shrink:0}
+.chip{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600;white-space:nowrap;box-shadow:var(--shadow)}
+.black{position:relative;background:linear-gradient(150deg,var(--ink2),var(--ink));color:#f5f5f2;border:1px solid var(--inkline);border-radius:16px;padding:30px 16px 28px;font-size:clamp(16px,4.6vw,21px);line-height:1.25;font-weight:700;letter-spacing:-.01em;flex-shrink:1;overflow:hidden;max-height:24dvh;display:flex;align-items:center;box-shadow:var(--cardshadow)}
+.black::before{content:'CARTA PRETA';position:absolute;top:10px;left:16px;font-size:8.5px;font-weight:800;letter-spacing:.24em;color:rgba(255,255,255,.45)}
+.black::after{content:'CARTAS DO CAOS';position:absolute;bottom:9px;right:16px;font-size:8px;font-weight:800;letter-spacing:.2em;color:rgba(255,255,255,.35)}
 #phaseChoose,#phaseJudge,#phaseResult{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
 #phaseChoose .stack,#phaseResult .stack{flex-shrink:0}
 #resultBox{overflow:hidden;flex:1;min-height:0;display:flex}
 #resultBox .sub{flex:1}
-.hand{display:grid;grid-template-columns:1fr 1fr;gap:5px;flex:1 1 auto;min-height:0;grid-auto-rows:1fr;align-content:stretch;overflow:hidden}
+.hand{display:grid;grid-template-columns:1fr 1fr;gap:7px;flex:1 1 auto;min-height:0;grid-auto-rows:1fr;align-content:stretch;overflow:hidden}
 #submissions{grid-auto-rows:1fr;align-content:stretch}
-.wcard{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:6px 8px;text-align:left;font-weight:600;line-height:1.18;width:100%;height:100%;min-height:0;font-size:clamp(11px,3.1vw,12.5px);display:flex;align-items:center;overflow:hidden;word-break:break-word;hyphens:auto}
-.wcard.sel{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text)}
-.pickn{display:inline-grid;place-items:center;min-width:19px;height:19px;border-radius:50%;background:var(--accent);color:var(--accent-text);font-size:11px;font-weight:800;margin-right:5px;flex-shrink:0}
-.sub{background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:7px 9px;text-align:left;width:100%;height:100%;min-height:0;line-height:1.25;font-weight:600;color:var(--text);font-size:clamp(12px,3.4vw,13.5px);display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;overflow:hidden;word-break:break-word;hyphens:auto}
-.subline{display:block;width:100%;line-height:1.3}
-.grouplabel{display:block;width:100%;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line);padding-bottom:4px}
-.sub.winner{border-color:#16a34a;background:#f0fdf4;color:#111}
+.wcard{position:relative;background:linear-gradient(180deg,var(--paper),var(--paper2));color:var(--paper-text);border:1px solid #e2e2dc;border-radius:14px;padding:11px 11px 19px;text-align:left;font-weight:600;line-height:1.28;width:100%;height:100%;min-height:0;font-size:clamp(12px,3.2vw,13.5px);display:flex;align-items:flex-start;overflow:hidden;word-break:break-word;hyphens:auto;box-shadow:var(--cardshadow);transition:transform .13s ease,box-shadow .13s ease,border-color .13s ease}
+.wcard::after{content:'CARTAS DO CAOS';position:absolute;left:11px;bottom:6px;font-size:7px;font-weight:800;letter-spacing:.18em;color:var(--paper-muted)}
+.wcard.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent),var(--cardshadow);transform:translateY(-3px)}
+.pickn{display:inline-grid;place-items:center;min-width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;font-size:11px;font-weight:800;margin-right:6px;flex-shrink:0}
+.sub{position:relative;background:linear-gradient(180deg,var(--paper),var(--paper2));border:1px solid #e2e2dc;border-radius:14px;padding:10px 11px;text-align:left;width:100%;height:100%;min-height:0;line-height:1.3;font-weight:600;color:var(--paper-text);font-size:clamp(12.5px,3.5vw,14px);display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:4px;overflow:hidden;word-break:break-word;hyphens:auto;box-shadow:var(--cardshadow)}
+.subline{display:block;width:100%;line-height:1.32}
+.grouplabel{display:block;width:100%;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--paper-muted);border-bottom:1px solid #e6e6e0;padding-bottom:4px}
+.sub.winner{border-color:var(--green);background:linear-gradient(180deg,#f2fdf5,var(--greenbg));box-shadow:0 0 0 2px var(--green),var(--cardshadow)}
+.sub.winner::before{content:'★ VENCEDORA';position:absolute;top:8px;right:8px;background:var(--green);color:#fff;font-size:8.5px;font-weight:800;letter-spacing:.08em;padding:3px 7px;border-radius:999px}
+.sub.winner .grouplabel{padding-right:78px}
 .sub.result{display:block;line-height:1.4}
-.sub:disabled{opacity:.55;cursor:not-allowed}
+.sub:disabled{opacity:.6;cursor:not-allowed}
 .sub.resultcard:disabled{opacity:1;cursor:default}
-.sub .owntag{display:block;width:100%;font-size:12px;color:var(--muted);font-weight:700;margin-top:5px;border-top:1px solid var(--line);padding-top:4px}
-.sub.winner .owntag{color:#15803d;border-top-color:#bbf7d0}
-@media(prefers-color-scheme:dark){.sub.winner .owntag{color:#86efac;border-top-color:#166534}}
-.sub.facedown{background:#111;color:#a1a1aa;border-color:#111;justify-content:center;align-items:center;text-align:center;letter-spacing:.14em;font-size:12px;text-transform:uppercase}
-.sub.facedown.pending{opacity:.4}
-@media(prefers-color-scheme:dark){.sub.facedown{background:#f5f5f2;color:#52525b;border-color:#f5f5f2}}
+.sub .owntag{display:block;width:100%;font-size:12px;color:#6d7278;font-weight:700;margin-top:auto;border-top:1px solid #e6e6e0;padding-top:5px}
+.sub.winner .owntag{color:#15803d;border-top-color:#bbe7c6}
+.sub.facedown{background:#17181d;background-image:radial-gradient(rgba(255,255,255,.07) 1.2px,transparent 1.5px);background-size:13px 13px;color:#c9ccd4;border-color:#2c2d35;justify-content:center;align-items:center;text-align:center;letter-spacing:.16em;font-size:11px;font-weight:800;text-transform:uppercase}
+.sub.facedown.pending{opacity:.45}
 .sub.revealed{animation:flipIn .45s ease}
 @keyframes flipIn{from{transform:rotateX(88deg);opacity:0}to{transform:rotateX(0);opacity:1}}
 #revealBar{flex-shrink:0}
 #resultBar{flex-shrink:0}
 #judgeTitle,#phaseChoose>h3,#phaseResult>h3{flex-shrink:0}
-#screen-game .link{flex-shrink:0}
+#screen-game .link{flex-shrink:0;text-align:center;margin-top:4px}
 #gameRevealControl .seg button{min-height:32px;font-size:12.5px;padding:5px 6px}
 #gameRevealControl{flex-shrink:0}
-@media(prefers-color-scheme:dark){.sub.winner{background:#052e16;color:#f5f5f2}}
-.error{display:none;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:9px;font-size:13px;line-height:1.4;margin-bottom:8px}
+.error{display:none;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:12px;padding:10px;font-size:13px;line-height:1.4;margin-bottom:10px}
 @media(prefers-color-scheme:dark){.error{background:#2a0a0a;color:#fca5a5;border-color:#7f1d1d}}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(56px + env(safe-area-inset-bottom,0px));background:#111;color:#fff;padding:9px 14px;border-radius:999px;font-size:13.5px;font-weight:600;display:none;z-index:50;max-width:92vw;text-align:center}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(56px + env(safe-area-inset-bottom,0px));background:#141419;color:#fff;padding:10px 16px;border-radius:999px;font-size:13.5px;font-weight:600;display:none;z-index:50;max-width:92vw;text-align:center;box-shadow:0 10px 24px -8px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.14)}
 .toast.show{display:block}
-.toprow{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:var(--muted);margin-bottom:1px;flex-shrink:0}
-#screen-lobby .stack{margin-top:8px}
+.toprow{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:2px;flex-shrink:0}
+#roundLabel{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 11px;font-size:12px;font-weight:800;color:var(--text);box-shadow:var(--shadow)}
+#timerText{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 11px;font-size:12px;font-weight:800;color:var(--text);font-variant-numeric:tabular-nums;box-shadow:var(--shadow)}
+#timerText:empty{display:none}
+#screen-lobby .stack{margin-top:10px}
 #screen-home{justify-content:center}
 #screen-create,#screen-join{justify-content:center}
-#screen-create form .btn-primary,#screen-join form .btn-primary{margin-top:14px}
+#screen-create form .btn-primary,#screen-join form .btn-primary{margin-top:6px}
 #screen-end{justify-content:center;text-align:center}
+.trophy{width:66px;height:66px;border-radius:50%;background:linear-gradient(180deg,var(--accent),var(--accent2));display:grid;place-items:center;margin:0 auto 12px;color:#fff;box-shadow:0 12px 22px -10px var(--accent)}
+.trophy svg{width:30px;height:30px}
+.endkick{text-transform:uppercase;letter-spacing:.14em;font-size:11px;font-weight:800}
+#winnerTitle{font-size:30px;margin-top:6px}
+@media(min-width:900px){
+  .wrap{max-width:940px}
+  #screen-home,#screen-create,#screen-join,#screen-lobby,#screen-end{max-width:600px;width:100%;margin-inline:auto}
+  .hand{grid-template-columns:repeat(3,1fr);gap:9px}
+}
+@media(min-width:1280px){.hand{grid-template-columns:repeat(4,1fr)}}
+@media(hover:hover) and (pointer:fine){.wcard:hover{transform:translateY(-2px)}.btn:hover{filter:brightness(1.04)}}
 @media(max-height:740px){
   .wrap{padding-top:calc(6px + env(safe-area-inset-top,0px));padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
-  header{padding-bottom:3px}
-  h1{font-size:24px}
-  h2{font-size:19px}
-  .black{padding:8px 10px;font-size:14.5px;max-height:19dvh}
-  .wcard{font-size:11px;padding:5px 7px}
-  .sub{font-size:12px;padding:6px 8px}
-  #submissions{grid-auto-rows:1fr}
-  .how{padding-top:6px;font-size:12px}
-  .example{padding:8px 10px;font-size:12.5px;margin-top:8px}
-  input{min-height:36px;padding:7px 10px}
-  .field{margin-bottom:6px}
-  .seg{margin-bottom:8px}.seg button{min-height:34px}
-  .code{font-size:23px;padding:6px}
-  .btn{min-height:38px;padding:7px 11px}
-  .player{padding:4px 0;font-size:13px}
-  .dot{width:22px;height:22px}
-  .stack{margin-top:8px}
-  #screen-lobby>p:last-of-type{display:none}
+  header{padding-bottom:4px}
+  h1{font-size:27px}
+  h2{font-size:20px}
+  .fan{height:150px;margin-bottom:8px}
+  .fan-black{min-height:124px;font-size:14.5px;padding:26px 12px 12px}
+  .fan-white{min-height:88px;font-size:14px}
+  .steps{margin-top:14px}
+  .black{padding:26px 13px 24px;font-size:15px;max-height:21dvh}
+  .wcard{font-size:11.5px;padding:9px 9px 17px}
+  .sub{font-size:12.5px;padding:8px 9px}
+  input{min-height:40px;padding:8px 11px}
+  .field{margin-bottom:7px}
+  .seg{margin-bottom:9px}.seg button{min-height:33px}
+  .code{font-size:27px;padding:10px 6px}
+  .btn{min-height:42px;padding:8px 12px}
+  .player{padding:6px 0;font-size:13.5px}
+  .dot{width:26px;height:26px;font-size:12px}
+  .stack{margin-top:10px}
+  #screen-lobby .fineprint{display:none}
 }
 @media(max-height:600px){
   header{display:none}
-  h1{font-size:21px}
-  .lead{font-size:13px}
-  .example{display:none}
-  .how{display:none}
-  .black{font-size:14px;max-height:17vh}
-  .code{font-size:20px}
+  h1{font-size:23px}
+  .lead{font-size:13.5px}
+  .fan{display:none}
+  .steps{display:none}
+  .black{font-size:14.5px;max-height:19dvh}
+  .code{font-size:23px}
 }
 @media(max-width:360px){
   .wrap{padding-left:12px;padding-right:12px}
   .hand{gap:5px}
   .wcard{font-size:11px}
 }
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 </style>
 </head>
 <body>
 <div class="wrap">
-<header><b>Cartas do Caos</b> <span>· +18</span></header>
+<header><b>Cartas do Caos</b><span class="badge18">+18</span></header>
 
 <section id="screen-home" class="screen active">
-  <h1>A resposta mais errada vence.</h1>
-  <p class="lead">Complete a frase da carta preta com a carta branca mais absurda da sua mão. Quem julga escolhe a vencedora.</p>
-  <div class="example"><small>Carta preta</small>Desculpa prof, não fiz a tarefa de casa por causa de ___.</div>
-  <div class="stack">
-    <button class="btn btn-primary" onclick="go('create')">Criar sala</button>
-    <button class="btn" onclick="go('join')">Entrar com código</button>
+  <div class="fan" aria-hidden="true">
+    <div class="fan-white">Um peido.</div>
+    <div class="fan-black">Desculpa prof, não fiz a tarefa de casa por causa de ___.</div>
   </div>
-  <p class="how">Como funciona: crie uma sala e mande o link ou o código de 6 dígitos pros amigos. Quem fizer os pontos escolhidos vence — ou jogue no modo infinito, sem pontos, até cansar.</p>
+  <h1>A resposta mais <span class="hl">errada</span> vence.</h1>
+  <p class="lead">Complete a carta preta com a carta branca mais absurda da sua mão. O Czar escolhe a vencedora.</p>
+  <div class="stack">
+    <button class="btn btn-primary" onclick="go('create')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Criar sala</button>
+    <button class="btn" onclick="go('join')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/></svg>Entrar com código</button>
+  </div>
+  <div class="steps">
+    <div class="step"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>Crie a sala</div>
+    <div class="step"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>Mande o link pros amigos</div>
+    <div class="step"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg></span>Jogue até vencer — ou no modo ∞</div>
+  </div>
 </section>
 
 <section id="screen-create" class="screen">
-  <button class="link" style="text-align:left;width:auto;padding:0" onclick="go('home')">← Voltar</button>
-  <h2>Criar sala</h2><p style="margin-bottom:12px">Só o básico. O resto já vem pronto.</p>
+  <button class="link back" onclick="go('home')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>Voltar</button>
+  <h2>Criar sala</h2><p class="sub2">Você é o anfitrião — ao criar, recebe um código de 6 dígitos e um link de convite.</p>
   <form onsubmit="createRoom(event)">
     <label class="field">Seu nome <input id="c_name" required maxlength="18" value="Gabriel" placeholder="Seu nome"></label>
-    <p style="margin-bottom:10px">Sem nome de sala e sem senha pra inventar: ao criar, o jogo gera um <b style="color:var(--text)">código de 6 dígitos</b> e um <b style="color:var(--text)">link de convite</b>. É só mandar um dos dois pros amigos.</p>
     <label class="field" style="margin-bottom:0">Pontos para vencer <span>∞ = partida infinita, sem pontos</span></label>
     <div class="seg" data-seg="points"><button type="button" data-v="5">5</button><button type="button" data-v="7" class="sel">7</button><button type="button" data-v="10">10</button><button type="button" data-v="0">∞</button></div>
-    <label class="field" style="margin-bottom:0">Revelação das cartas <span>Suspense: uma a uma, pra todo mundo ao mesmo tempo</span></label>
+    <label class="field" style="margin-bottom:0">Revelação das cartas <span>Uma a uma, pra todo mundo ao mesmo tempo</span></label>
     <div class="seg" data-seg="reveal"><button type="button" data-v="fast">Rápida</button><button type="button" data-v="slow" class="sel">Lenta</button><button type="button" data-v="manual">Manual</button></div>
     <div id="createError" class="error"></div>
     <button class="btn btn-primary" type="submit" id="createBtn">Criar sala</button>
@@ -167,11 +210,11 @@ input:focus{border-color:var(--text)}
 </section>
 
 <section id="screen-join" class="screen">
-  <button class="link" style="text-align:left;width:auto;padding:0" onclick="go('home')">← Voltar</button>
-  <h2>Entrar na sala</h2><p style="margin-bottom:12px">Use o código de 6 dígitos que o anfitrião te passou — ou abra o link do convite, que o código já vem preenchido.</p>
+  <button class="link back" onclick="go('home')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>Voltar</button>
+  <h2>Entrar na sala</h2><p class="sub2">Digite o código que o anfitrião te passou — ou abra o link do convite, que já vem preenchido.</p>
   <form onsubmit="joinRoom(event)">
     <label class="field">Seu nome <input id="j_name" required maxlength="18" placeholder="Seu nome"></label>
-    <label class="field">Código da sala <span>Os 6 dígitos que o anfitrião te passou</span><input id="j_code" required maxlength="6" inputmode="numeric" autocomplete="off" placeholder="123456" style="letter-spacing:.2em"></label>
+    <label class="field">Código da sala <input id="j_code" required maxlength="6" inputmode="numeric" autocomplete="off" placeholder="123456" style="letter-spacing:.2em"></label>
     <div id="joinError" class="error"></div>
     <button class="btn btn-primary" type="submit" id="joinBtn">Entrar</button>
     <button class="link" type="button" onclick="fillDemo()">Usar sala demo — código 123456</button>
@@ -180,24 +223,24 @@ input:focus{border-color:var(--text)}
 
 <section id="screen-lobby" class="screen">
   <h2 id="lobbyTitle">Sala</h2>
-  <p>Compartilhe o código ou o link com os amigos:</p>
+  <p class="center">Compartilhe com os amigos</p>
   <div class="code" id="lobbyCode">------</div>
   <p id="lobbyLink" style="text-align:center;font-size:12px;word-break:break-all"></p>
   <p id="netStatus" style="text-align:center;font-size:12.5px"></p>
   <div class="stack" style="margin-top:10px">
-    <button class="btn btn-primary" onclick="copyLink()">Copiar link da sala</button>
-    <button class="btn" onclick="copyInvite()">Copiar convite</button>
+    <button class="btn btn-primary" onclick="copyLink()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>Copiar link da sala</button>
+    <button class="btn" onclick="copyInvite()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>Copiar convite</button>
   </div>
   <h3>Jogadores (<span id="playerCount">1</span>)</h3>
   <div class="players" id="lobbyPlayers"></div>
   <div class="stack">
-    <button class="btn" id="addBotBtn" onclick="addBot()">Adicionar bot pra testar</button>
+    <button class="btn" id="addBotBtn" onclick="addBot()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>Adicionar bot pra testar</button>
   </div>
-  <label class="field" style="margin:12px 0 0">Revelação das cartas <span>O anfitrião escolhe o ritmo do suspense</span></label>
+  <label class="field" style="margin:12px 0 0">Revelação das cartas <span>Ritmo do suspense, escolhido pelo anfitrião</span></label>
   <div class="seg" data-seg="revealLobby"><button type="button" data-v="fast">Rápida</button><button type="button" data-v="slow">Lenta</button><button type="button" data-v="manual">Manual</button></div>
   <div class="stack"><button class="btn btn-primary" id="startBtn" onclick="startGame()">Começar partida</button></div>
   <button class="link" onclick="leaveLobby()">Sair da sala</button>
-  <p style="text-align:center;font-size:13px;margin-top:10px">Bots só entram se você adicionar — são pra testar a partida. A votação só acontece com 3 ou mais jogadores humanos — bots jogam, mas não votam nem contam pra liberar a votação — e ninguém pode votar na própria carta, e as cartas jogadas são reveladas uma a uma, no ritmo escolhido pelo anfitrião. O anfitrião é sempre quem criou a sala — se ele sair, a sala se encerra na hora.</p>
+  <p class="fineprint">Votação só com 3+ jogadores humanos · bots não votam · se o anfitrião sair, a sala encerra.</p>
 </section>
 
 <section id="screen-game" class="screen">
@@ -211,7 +254,7 @@ input:focus{border-color:var(--text)}
   </div>
 
   <div id="phaseChoose">
-    <h3>Sua mão — toque para escolher</h3>
+    <h3>Sua mão</h3>
     <div class="hand" id="hand"></div>
     <div class="stack"><button class="btn btn-primary" id="submitBtn" onclick="submitCards()" disabled>Confirmar carta</button></div>
   </div>
@@ -220,7 +263,7 @@ input:focus{border-color:var(--text)}
     <h3 id="judgeTitle">Cartas jogadas</h3>
     <div id="revealBar" style="display:none;margin-bottom:8px">
       <p id="revealStatus" style="font-size:13px;margin-bottom:6px"></p>
-      <button class="btn btn-primary" id="revealBtn" onclick="revealNext()" style="display:none">Revelar próxima carta</button>
+      <button class="btn btn-primary" id="revealBtn" onclick="revealNext()" style="display:none"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>Revelar próxima carta</button>
     </div>
     <div class="hand" id="submissions"></div>
     <div id="resultBar" style="display:none;margin-top:8px;flex-shrink:0">
@@ -236,17 +279,18 @@ input:focus{border-color:var(--text)}
     <div class="stack"><button class="btn btn-primary" id="nextBtn" onclick="nextRound()">Próxima rodada</button></div>
   </div>
 
-  <button class="link" onclick="quitToHome()">Sair da partida</button>
+  <button class="link" onclick="quitToHome()"><svg class="ic" style="margin-right:5px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>Sair da partida</button>
 </section>
 
 <section id="screen-end" class="screen" style="text-align:center">
-  <p style="text-transform:uppercase;letter-spacing:.1em;font-size:12px">Fim de jogo</p>
-  <h2 id="winnerTitle" style="margin-top:10px">Vencedor</h2>
+  <div class="trophy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg></div>
+  <p class="endkick">Fim de jogo</p>
+  <h2 id="winnerTitle">Vencedor</h2>
   <p id="winnerText"></p>
   <div class="players" id="finalScores" style="text-align:left;margin:12px 0"></div>
   <div class="stack">
-    <button class="btn btn-primary" onclick="restartSameRoom()">Jogar de novo</button>
-    <button class="btn" onclick="quitToHome()">Voltar ao início</button>
+    <button class="btn btn-primary" onclick="restartSameRoom()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>Jogar de novo</button>
+    <button class="btn" onclick="quitToHome()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>Voltar ao início</button>
   </div>
 </section>
 </div>
@@ -795,13 +839,13 @@ function checkAllSubmitted(){if(!G||G.phase!=='choose')return;const expected=G.e
 function showWaiting(){if(G.phase!=='choose')return;document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';document.getElementById('revealBar').style.display='none';const rb=document.getElementById('resultBar');if(rb)rb.style.display='none';const need=G.expectedIds?G.expectedIds.length:(roundVoting()?S.room.players.length-1:S.room.players.length);document.getElementById('judgeTitle').textContent=`Aguardando os outros jogadores… (${G.subs.length}/${need})`;let slots='';for(let i=0;i<need;i++){slots+=i<G.subs.length?`<div class="sub facedown">Carta virada</div>`:`<div class="sub facedown pending">Aguardando…</div>`}document.getElementById('submissions').innerHTML=slots}
 function startTimer(){clearInterval(timerInt);const total=S.room.rules.timer;timeLeft=total;const txt=document.getElementById('timerText');txt.textContent=timeLeft+'s';timerInt=setInterval(()=>{timeLeft--;txt.textContent=Math.max(0,timeLeft)+'s';if(NET.mode==='host')sendTick();if(timeLeft<=0){clearInterval(timerInt);onTimeout()}},1000)}
 function onTimeout(){if(!G)return;if(G.phase==='judge'&&roundVoting()&&czar().bot){const el=eligibleSubs();const s=el[Math.floor(Math.random()*el.length)];if(s)pickWinner(s.playerId);return}if(G.phase==='choose'){if(G.subs.some(s=>s.playerId===S.myId))return;toast(roundVoting()&&isMyCzar()?'Tempo esgotado — aguardando os outros jogadores':'Tempo esgotado — escolha sua carta e confirme quando quiser')}else if(G.phase==='judge'&&isMyCzar()){toast('Tempo esgotado — escolha a carta vencedora')}}
-function renderGame(){const c=czar();const vote=roundVoting();document.getElementById('roundLabel').textContent='Rodada '+G.round+(isInfinite()?' · ∞ sem pontos':'');document.getElementById('blackText').textContent=G.currentBlack[0];document.getElementById('turnLabel').textContent=!vote?`Escolha ${G.currentBlack[1]} carta(s) — todo mundo joga e todas as respostas aparecem no fim da rodada. Sem Czar, sem votação e sem pontos: a votação só acontece com 3 ou mais jogadores humanos.`:isMyCzar()?'Você é o Czar — você julga esta rodada. Não pode votar na sua própria carta.':`Czar: ${c.name} — escolha ${G.currentBlack[1]} carta(s).`;document.getElementById('phaseChoose').style.display=(isMyCzar()&&vote)?'none':'flex';document.getElementById('phaseJudge').style.display='none';document.getElementById('phaseResult').style.display='none';document.getElementById('nextBtn').textContent='Próxima rodada';const nb2=document.getElementById('nextBtn2');if(nb2)nb2.textContent='Próxima rodada';const rb=document.getElementById('resultBar');if(rb)rb.style.display='none';syncRevealSegs();renderHand();renderScores();updateSubmitBtn()}
+function renderGame(){const c=czar();const vote=roundVoting();document.getElementById('roundLabel').textContent='Rodada '+G.round+(isInfinite()?' · ∞ sem pontos':'');document.getElementById('blackText').textContent=G.currentBlack[0];document.getElementById('turnLabel').textContent=!vote?`Escolha ${G.currentBlack[1]} carta(s) — todo mundo joga, sem votação nesta rodada.`:isMyCzar()?'Você é o Czar — você julga esta rodada.':`Czar: ${c.name} — escolha ${G.currentBlack[1]} carta(s).`;document.getElementById('phaseChoose').style.display=(isMyCzar()&&vote)?'none':'flex';document.getElementById('phaseJudge').style.display='none';document.getElementById('phaseResult').style.display='none';document.getElementById('nextBtn').textContent='Próxima rodada';const nb2=document.getElementById('nextBtn2');if(nb2)nb2.textContent='Próxima rodada';const rb=document.getElementById('resultBar');if(rb)rb.style.display='none';syncRevealSegs();renderHand();renderScores();updateSubmitBtn()}
 function renderHand(){const hand=G.hands[S.myId]||[];const need=G.currentBlack[1];document.getElementById('hand').innerHTML=hand.map((card,i)=>{const pos=G.selected.indexOf(i);return `<button class="wcard ${pos>=0?'sel':''}" onclick="toggleCard(${i})">${need>1&&pos>=0?`<span class="pickn">${pos+1}</span>`:''}${esc(card)}</button>`}).join('')}
 function updateSubmitBtn(){const need=G.currentBlack[1];const b=document.getElementById('submitBtn');b.disabled=G.selected.length!==need;b.textContent=need>1?`Confirmar cartas (${G.selected.length}/${need})`:'Confirmar carta'}
 function toggleCard(i){const need=G.currentBlack[1];if(G.selected.includes(i))G.selected=G.selected.filter(x=>x!==i);else{if(G.selected.length>=need)G.selected.shift();G.selected.push(i)}updateSubmitBtn();renderHand()}
 function submitCards(){if(!G||G.phase!=='choose')return;if(G.subs.some(s=>s.playerId===S.myId))return;const need=G.currentBlack[1];if(G.selected.length!==need)return;const cards=G.selected.map(i=>G.hands[S.myId][i]);if(NET.mode==='guest'){G.selected=[];sendAction({type:'submit',cards});G.subs.push({playerId:S.myId,cards});showWaiting();toast('Cartas enviadas — aguardando os outros');return}G.subs.push({playerId:S.myId,cards});G.hands[S.myId]=G.hands[S.myId].filter((c,idx)=>!G.selected.includes(idx));G.selected=[];showWaiting();broadcast();checkAllSubmitted()}
 function startAnswerReveal(){if(!G||G.phase!=='choose')return;G.phase='reveal';G.winnerId=null;G.revealed=0;G.rgen=(G.rgen||0)+1;clearInterval(timerInt);clearTimeout(revealTimer);document.getElementById('timerText').textContent='';document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';const rb=document.getElementById('resultBar');if(rb)rb.style.display='none';document.getElementById('judgeTitle').textContent='Revelando as cartas…';document.getElementById('revealBar').style.display='block';G.subs=shuffle(G.subs);syncRevealSegs();renderSubs();updateRevealUI();broadcast();scheduleReveal(650)}
-function finishAnswerReveal(){if(!G||G.phase!=='reveal')return;G.phase='result';G.winnerId=null;G.revealed=G.subs.length;clearTimeout(revealTimer);document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';document.getElementById('revealBar').style.display='none';document.getElementById('judgeTitle').textContent='Respostas da rodada';renderSubs();const rb=document.getElementById('resultBar');if(rb)rb.style.display='block';const rm=document.getElementById('resultMsg');if(rm)rm.textContent='Rodada sem votação — votação e pontos só com 3 ou mais jogadores humanos.';const nb2=document.getElementById('nextBtn2');if(nb2)nb2.textContent='Próxima rodada';renderScores();syncNextControls();broadcast()}
+function finishAnswerReveal(){if(!G||G.phase!=='reveal')return;G.phase='result';G.winnerId=null;G.revealed=G.subs.length;clearTimeout(revealTimer);document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';document.getElementById('revealBar').style.display='none';document.getElementById('judgeTitle').textContent='Respostas da rodada';renderSubs();const rb=document.getElementById('resultBar');if(rb)rb.style.display='block';const rm=document.getElementById('resultMsg');if(rm)rm.textContent='Rodada sem votação — ninguém pontua.';const nb2=document.getElementById('nextBtn2');if(nb2)nb2.textContent='Próxima rodada';renderScores();syncNextControls();broadcast()}
 function answerOnly(cards){if(!cards||!cards.length)return '';if(cards.length===1)return esc(cards[0]);return cards.map((c,i)=>`<span class="subline"><span class="pickn">${i+1}</span>${esc(c)}</span>`).join('')}
 function groupedAnswer(s,i){if(!s.cards||s.cards.length<=1)return answerOnly(s.cards);const lbl=(i===undefined||i===null)?s.cards.length+' cartas em ordem':'Jogada '+(i+1)+' · '+s.cards.length+' cartas em ordem';return `<span class="grouplabel">${lbl}</span>`+answerOnly(s.cards)}
 function scheduleReveal(delay){clearTimeout(revealTimer);if(!G||G.phase!=='reveal')return;if((S.room.rules.reveal||'slow')==='manual')return;const gen=G.rgen||0,sid=G.sid;revealTimer=setTimeout(()=>{if(!G||G.sid!==sid||(G.rgen||0)!==gen||G.phase!=='reveal')return;if(S.room.rules.reveal==='manual')return;revealNext();if(G&&G.phase==='reveal')scheduleReveal(S.room.rules.reveal==='fast'?900:2800)},delay)}
@@ -840,7 +884,7 @@ function handleGuestLeave(pid){if(!NET.conns[pid]&&!(S&&S.room&&S.room.players.s
 function resetRoundAfterCzarLeft(msg){clearTimeout(revealTimer);clearInterval(timerInt);ensureDecks();G.subs.forEach(s=>{if(G.hands[s.playerId])G.hands[s.playerId].push(...s.cards)});discardCurrentBlack();G.subs=[];G.selected=[];G.revealed=0;G.winnerId=null;G.phase='choose';if(G.czarIdx>=S.room.players.length)G.czarIdx=0;if(S.room.players.some(p=>!p.bot)){let gd=0;while(czar().bot&&gd<=S.room.players.length){G.czarIdx++;gd++}}G.voting=hasVoting();G.expectedIds=G.voting?S.room.players.filter(p=>p.id!==czar().id).map(p=>p.id):S.room.players.map(p=>p.id);G.currentBlack=drawBlack();refillHands();renderGame();startTimer();scheduleBots();if(G.voting&&isMyCzar())showWaiting();broadcast();toast(msg||'O Czar saiu — rodada reiniciada')}
 function joinOnline(code,name,err){destroyNet();NET.mode='guest';const btn=document.getElementById('joinBtn');btn.disabled=true;btn.textContent='Conectando ao anfitrião…';let settled=false,attempts=0;const MAXA=6;function finish(m){if(settled)return;settled=true;btn.disabled=false;btn.textContent='Entrar';if(m){err.style.display='block';err.textContent=m;destroyNet()}}function attempt(){if(settled)return;attempts++;btn.textContent='Conectando ao anfitrião… tentativa '+attempts+' de '+MAXA;let dead=false,peer=null,conn=null;const attTo=setTimeout(function(){kill();retry()},15000);function kill(){if(dead)return;dead=true;clearTimeout(attTo);try{if(conn)conn.close()}catch(e){}try{if(peer)peer.destroy()}catch(e){}if(NET.peer===peer)NET.peer=null;if(NET.hostConn===conn)NET.hostConn=null}function retry(){if(settled)return;if(attempts>=MAXA)finish('Sala não encontrada ou anfitrião offline. Confira o código e peça pro anfitrião deixar a sala aberta.');else setTimeout(attempt,1200)}try{peer=new Peer('guest-'+Math.random().toString(36).slice(2,10),PEER_OPTS)}catch(e){try{peer=new Peer()}catch(e2){retry();return}}NET.peer=peer;peer.on('open',function(){if(dead)return;try{conn=peer.connect(PEER_PREFIX+code,{reliable:true})}catch(e){kill();retry();return}NET.hostConn=conn;conn.on('open',function(){try{conn.send({type:'join',name:name})}catch(e){}});conn.on('data',function(msg){if(!msg||!msg.type)return;if(msg.type==='joinError'){dead=true;clearTimeout(attTo);finish(msg.msg||'Não foi possível entrar.')}else if(msg.type==='welcome'){NET.myPid=msg.playerId}else if(msg.type==='snap'){clearTimeout(attTo);settled=true;btn.disabled=false;btn.textContent='Entrar';if(!S)S={room:msg.snap.room,myId:NET.myPid};applySnap(msg.snap)}else if(msg.type==='tick'){if(document.getElementById('screen-game').classList.contains('active'))document.getElementById('timerText').textContent=msg.t+'s'}else if(msg.type==='closed'){guestRoomClosed('O anfitrião encerrou a sala — a partida acabou.')}});conn.on('close',function(){if(!settled){kill();retry()}else if(NET.mode==='guest'&&S)guestRoomClosed('A conexão com o anfitrião caiu — a partida acabou.')});conn.on('error',function(){if(!settled){kill();retry()}});try{conn.on('iceStateChanged',function(st){if(!settled&&(st==='failed'||st==='closed')){kill();retry()}})}catch(e){}});peer.on('error',function(){if(!settled){kill();retry()}})}attempt()}
 function guestRoomClosed(msg){destroyNet();clearInterval(timerInt);clearTimeout(revealTimer);G=null;S=null;endShown=false;toast(msg);go('home')}
-function applySnap(snap){if(document.getElementById('screen-home').classList.contains('active')&&S){guestRoomClosed('Você saiu da sala.');return}S.room=snap.room;S.myId=NET.myPid;if(snap.screen==='lobby'){G=null;renderLobby();if(!document.getElementById('screen-lobby').classList.contains('active'))go('lobby');return}if(snap.screen==='end'){document.getElementById('winnerTitle').textContent=(snap.end?snap.end.winnerName:'')+' venceu';document.getElementById('winnerText').textContent='Chegou a '+(snap.end?snap.end.points:S.room.rules.points)+' pontos.';renderFinal();if(!document.getElementById('screen-end').classList.contains('active'))go('end');return}const g=snap.game;const prevSel=(G&&G._mine)?G.selected.filter(i=>i<(g.myHand||[]).length):[];G={phase:g.phase,round:g.round,czarIdx:Math.max(0,S.room.players.findIndex(p=>p.id===g.czarId)),currentBlack:g.black,voting:!!g.voting,hands:{},subs:[],selected:prevSel,revealed:g.revealed,winnerId:g.winnerId,over:g.over,sid:0,rgen:0,_mine:true};G.hands[S.myId]=g.myHand||[];if(g.phase==='choose'){G.subs=g.subs.map(s=>({playerId:s.playerId,cards:new Array(s.count||0)}))}else{G.subs=g.subs}if(!document.getElementById('screen-game').classList.contains('active'))go('game');renderGame();document.getElementById('timerText').textContent=snap.timeLeft!=null?snap.timeLeft+'s':'';if(g.phase==='choose'){if(g.submittedMe||(roundVoting()&&isMyCzar()))showWaiting()}else{document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';const rb=document.getElementById('resultBar');if(g.phase==='reveal'){document.getElementById('judgeTitle').textContent='Revelando as cartas…';document.getElementById('revealBar').style.display='block';if(rb)rb.style.display='none';renderSubs();updateRevealUI()}else if(g.phase==='judge'){document.getElementById('revealBar').style.display='none';if(rb)rb.style.display='none';document.getElementById('judgeTitle').textContent=isMyCzar()?'Escolha a vencedora — não vale a sua carta':(czar().bot?czar().name+' está escolhendo…':'Aguardando o Czar…');renderSubs()}else if(g.phase==='result'){document.getElementById('revealBar').style.display='none';document.getElementById('judgeTitle').textContent=g.winnerId?'Resultado da rodada':'Respostas da rodada';renderSubs();if(rb)rb.style.display='block';const w=S.room.players.find(p=>p.id===g.winnerId);const rm=document.getElementById('resultMsg');if(rm)rm.textContent=w?(w.name+' venceu esta rodada'+(isInfinite()?' — partida infinita, sem pontos.':' · +1 ponto')):'Rodada sem votação — votação e pontos só com 3 ou mais jogadores humanos.';const nb2=document.getElementById('nextBtn2');if(nb2)nb2.textContent=g.over?'Ver o vencedor':'Próxima rodada';syncNextControls()}}}
+function applySnap(snap){if(document.getElementById('screen-home').classList.contains('active')&&S){guestRoomClosed('Você saiu da sala.');return}S.room=snap.room;S.myId=NET.myPid;if(snap.screen==='lobby'){G=null;renderLobby();if(!document.getElementById('screen-lobby').classList.contains('active'))go('lobby');return}if(snap.screen==='end'){document.getElementById('winnerTitle').textContent=(snap.end?snap.end.winnerName:'')+' venceu';document.getElementById('winnerText').textContent='Chegou a '+(snap.end?snap.end.points:S.room.rules.points)+' pontos.';renderFinal();if(!document.getElementById('screen-end').classList.contains('active'))go('end');return}const g=snap.game;const prevSel=(G&&G._mine)?G.selected.filter(i=>i<(g.myHand||[]).length):[];G={phase:g.phase,round:g.round,czarIdx:Math.max(0,S.room.players.findIndex(p=>p.id===g.czarId)),currentBlack:g.black,voting:!!g.voting,hands:{},subs:[],selected:prevSel,revealed:g.revealed,winnerId:g.winnerId,over:g.over,sid:0,rgen:0,_mine:true};G.hands[S.myId]=g.myHand||[];if(g.phase==='choose'){G.subs=g.subs.map(s=>({playerId:s.playerId,cards:new Array(s.count||0)}))}else{G.subs=g.subs}if(!document.getElementById('screen-game').classList.contains('active'))go('game');renderGame();document.getElementById('timerText').textContent=snap.timeLeft!=null?snap.timeLeft+'s':'';if(g.phase==='choose'){if(g.submittedMe||(roundVoting()&&isMyCzar()))showWaiting()}else{document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';const rb=document.getElementById('resultBar');if(g.phase==='reveal'){document.getElementById('judgeTitle').textContent='Revelando as cartas…';document.getElementById('revealBar').style.display='block';if(rb)rb.style.display='none';renderSubs();updateRevealUI()}else if(g.phase==='judge'){document.getElementById('revealBar').style.display='none';if(rb)rb.style.display='none';document.getElementById('judgeTitle').textContent=isMyCzar()?'Escolha a vencedora — não vale a sua carta':(czar().bot?czar().name+' está escolhendo…':'Aguardando o Czar…');renderSubs()}else if(g.phase==='result'){document.getElementById('revealBar').style.display='none';document.getElementById('judgeTitle').textContent=g.winnerId?'Resultado da rodada':'Respostas da rodada';renderSubs();if(rb)rb.style.display='block';const w=S.room.players.find(p=>p.id===g.winnerId);const rm=document.getElementById('resultMsg');if(rm)rm.textContent=w?(w.name+' venceu esta rodada'+(isInfinite()?' — partida infinita, sem pontos.':' · +1 ponto')):'Rodada sem votação — ninguém pontua.';const nb2=document.getElementById('nextBtn2');if(nb2)nb2.textContent=g.over?'Ver o vencedor':'Próxima rodada';syncNextControls()}}}
 ensureDemo();
 (function(){try{const c=((new URLSearchParams(location.search)).get('sala')||'').replace(/\D/g,'').slice(0,6);if(c.length===6){document.getElementById('j_code').value=c;go('join');toast('Código da sala já preenchido — digite seu nome e toque em Entrar')}}catch(e){}})();
 </script>
