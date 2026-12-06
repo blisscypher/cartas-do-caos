@@ -848,6 +848,14 @@ let NET={mode:'local',myPid:null,code:'',listeners:[],guestState:null,electionFo
    se perder ou a primeira tentativa de eleição falhar, a próxima
    checagem tenta de novo em poucos segundos. */
 let GUEST_WATCHDOG=null;
+/* Batimento do anfitrião (heartbeat): intervalo que, enquanto este
+   aparelho é o anfitrião da sala, renova meta.updatedAt e o updatedAt
+   do índice a cada poucos segundos — inclusive parado na fase de
+   escolha, sem nenhuma ação. É a prova de vida do anfitrião: se a aba
+   dele fechar e o onDisconnect não remover o nó de jogador, o
+   updatedAt congela e os convidados disparam a eleição pelo batimento
+   parado. */
+let HOST_HEARTBEAT=null;
 /* Flag de saída do anfitrião: quando este cliente está deixando a sala
    sendo o anfitrião (transferindo o posto pra outro humano ou encerrando
    a sala como último humano), ela é ativada ANTES de qualquer escrita de
@@ -919,7 +927,7 @@ function fillDemo(){document.getElementById('j_code').value=DEMO_CODE;if(!docume
 function defaults(points,reveal){return{points:(points===undefined||points===null?7:points),hand:HAND_SIZE,timer:60,maxp:12,reveal:reveal||'slow'}}
 function startLocalRoom(name,roomName,pass,points,reveal){destroyNet();FB_CLOSING=false;const code=genCode();const room={code,name:roomName,pass,rules:defaults(points,reveal),players:[{id:'me',name,score:0,color:COLORS[5]}],host:'me',creator:'me'};rooms[code]=room;ensureDemo();S={room,myId:'me'};endShown=false;renderLobby();go('lobby')}
 function createLocalRoom(){const name=document.getElementById('c_name').value.trim()||'Você';startLocalRoom(name,'Sala de '+name,'',segVal('points'),segStr('reveal'));toast('Sala local criada — só neste aparelho')}
-function createRoom(e){e.preventDefault();const name=document.getElementById('c_name').value.trim()||'Você';const roomName='Sala de '+name;const points=segVal('points'),reveal=segStr('reveal');const err=document.getElementById('createError');err.style.display='none';const btn=document.getElementById('createBtn');const db=fbDb();if(!db){err.style.display='block';err.textContent='Não consegui conectar ao servidor do jogo. Verifique sua internet e tente de novo.';return}btn.disabled=true;btn.textContent='Criando sala no servidor…';let tries=0;function failCreate(){btn.disabled=false;btn.textContent='Criar sala';err.style.display='block';err.textContent='Não consegui criar a sala no servidor. Verifique sua internet e tente de novo — ou use a sala local pra jogar só neste aparelho.'}function attemptCreate(){tries++;const code=genCode();const ref=db.ref('rooms/'+code);ref.child('meta').once('value').then(function(snap){if(snap.exists()&&tries<5){attemptCreate();return}destroyNet();FB_CLOSING=false;NET.mode='host';NET.code=code;NET.myPid='me';const room={code:code,name:roomName,pass:'',rules:defaults(points,reveal),players:[{id:'me',name:name,score:0,color:COLORS[5]}],host:'me',creator:'me'};rooms[code]=room;S={room:room,myId:'me'};endShown=false;const meta0=fbMeta();const iref=db.ref('roomIndex/'+code);ref.set({meta:meta0,players:fbPlayersObj()}).then(function(){try{ref.child('players/me').onDisconnect().remove()}catch(e){}const doneCreate=function(){hostListen(ref,code);btn.disabled=false;btn.textContent='Criar sala';renderLobby();go('lobby');toast('Sala criada! Manda o link ou o código '+code+' pros amigos')};try{const ip=iref.set({hostUid:FB_UID||'',updatedAt:meta0.updatedAt,closed:false});if(ip&&ip.then)ip.then(doneCreate).catch(doneCreate);else doneCreate()}catch(e){doneCreate()}}).catch(failCreate)}).catch(failCreate)}fbEnsureAuth().then(function(){return fbCleanupStaleRooms(db)}).then(function(){attemptCreate()}).catch(function(){btn.disabled=false;btn.textContent='Criar sala';err.style.display='block';err.textContent='Não consegui fazer o login anônimo no servidor do jogo. Verifique sua internet e tente de novo — sem login a sala não é criada. Se preferir, use a sala local pra jogar só neste aparelho.'})}
+function createRoom(e){e.preventDefault();const name=document.getElementById('c_name').value.trim()||'Você';const roomName='Sala de '+name;const points=segVal('points'),reveal=segStr('reveal');const err=document.getElementById('createError');err.style.display='none';const btn=document.getElementById('createBtn');const db=fbDb();if(!db){err.style.display='block';err.textContent='Não consegui conectar ao servidor do jogo. Verifique sua internet e tente de novo.';return}btn.disabled=true;btn.textContent='Criando sala no servidor…';let tries=0;function failCreate(){btn.disabled=false;btn.textContent='Criar sala';err.style.display='block';err.textContent='Não consegui criar a sala no servidor. Verifique sua internet e tente de novo — ou use a sala local pra jogar só neste aparelho.'}function attemptCreate(){tries++;const code=genCode();const ref=db.ref('rooms/'+code);ref.child('meta').once('value').then(function(snap){if(snap.exists()&&tries<5){attemptCreate();return}destroyNet();FB_CLOSING=false;NET.mode='host';NET.code=code;NET.myPid='me';const room={code:code,name:roomName,pass:'',rules:defaults(points,reveal),players:[{id:'me',name:name,score:0,color:COLORS[5]}],host:'me',creator:'me'};rooms[code]=room;S={room:room,myId:'me'};endShown=false;const meta0=fbMeta();const iref=db.ref('roomIndex/'+code);ref.set({meta:meta0,players:fbPlayersObj()}).then(function(){armHostPresence();startHostHeartbeat();const doneCreate=function(){hostListen(ref,code);btn.disabled=false;btn.textContent='Criar sala';renderLobby();go('lobby');toast('Sala criada! Manda o link ou o código '+code+' pros amigos')};try{const ip=iref.set({hostUid:FB_UID||'',updatedAt:meta0.updatedAt,closed:false});if(ip&&ip.then)ip.then(doneCreate).catch(doneCreate);else doneCreate()}catch(e){doneCreate()}}).catch(failCreate)}).catch(failCreate)}fbEnsureAuth().then(function(){return fbCleanupStaleRooms(db)}).then(function(){attemptCreate()}).catch(function(){btn.disabled=false;btn.textContent='Criar sala';err.style.display='block';err.textContent='Não consegui fazer o login anônimo no servidor do jogo. Verifique sua internet e tente de novo — sem login a sala não é criada. Se preferir, use a sala local pra jogar só neste aparelho.'})}
 function joinRoom(e){e.preventDefault();ensureDemo();const code=document.getElementById('j_code').value.replace(/\D/g,'').slice(0,6);const name=document.getElementById('j_name').value.trim()||'Convidado';const err=document.getElementById('joinError');if(code===DEMO_CODE){const room=rooms[code];if(room.players.length>=room.rules.maxp){err.style.display='block';err.textContent='Sala cheia.';return}err.style.display='none';const me={id:'me'+Date.now()+(++idSeq)+Math.floor(Math.random()*99999),name,score:0,color:COLORS[4]};const claimHost=!room.host&&room.players.length===0;room.players.push(me);if(claimHost){room.host=me.id;room.creator=me.id}destroyNet();NET.mode='local';S={room,myId:me.id};renderLobby();go('lobby');return}if(code.length!==6){err.style.display='block';err.textContent='Digite o código de 6 dígitos da sala.';return}if(!fbDb()){err.style.display='block';err.textContent='Não consegui conectar ao servidor do jogo. Verifique sua internet e tente de novo em instantes.';return}err.style.display='none';joinOnline(code,name,err)}
 function renderLobby(){fixHost();const r=S.room;document.getElementById('lobbyTitle').textContent=r.name;document.getElementById('lobbyCode').textContent=r.code;const ll=document.getElementById('lobbyLink');if(ll)ll.textContent=NET.mode==='local'?'':joinLink();const ns=document.getElementById('netStatus');if(ns)ns.textContent=NET.mode==='host'?hostStatusText():NET.mode==='guest'?'Online — conectado à sala pelo servidor.':'Sala local — só neste aparelho (bots pra testar).';document.getElementById('playerCount').textContent=r.players.length;document.getElementById('lobbyPlayers').innerHTML=r.players.map(p=>`<div class="player"><span><span class="dot" style="background:${p.color}">${esc(p.name).slice(0,1).toUpperCase()}</span>${esc(p.name)}</span><span style="color:var(--muted);font-size:13px">${p.id===r.host?'Anfitrião':p.bot?'Bot':p.id===S.myId?'Você':''}</span></div>`).join('');const sb=document.getElementById('startBtn');sb.disabled=!amHost()||r.players.length<1;sb.textContent=amHost()?'Começar partida':'Aguardando o anfitrião começar';const ab=document.getElementById('addBotBtn');ab.disabled=r.players.length>=r.rules.maxp;ab.style.display=NET.mode==='guest'?'none':'';syncRevealSegs();applyDynamicLayout()}
 function joinLink(){return 'https://blisscypher.github.io/cartas-do-caos/?sala='+(S?S.room.code:'')}
@@ -930,7 +938,7 @@ const BOT_NAMES=["Zé Caos","Maria Bagunça","Tio do Zap","Dona Encrenca","Capit
 function addBot(){if(NET.mode==='guest'){toast('Só o anfitrião adiciona bots');return}const r=S.room;if(r.players.length>=r.rules.maxp){toast('Sala cheia');return}const used=r.players.map(p=>p.name);const name=BOT_NAMES.find(n=>!used.includes(n))||('Bot '+(r.players.length));const bot={id:'bot'+Date.now()+(++idSeq)+Math.floor(Math.random()*999),name,score:0,color:COLORS[r.players.length%COLORS.length],bot:true,uid:FB_UID||''};r.players.push(bot);fixHost();renderLobby();broadcast();toast(name+' entrou na sala')}
 function czar(){return S.room.players[G.czarIdx%S.room.players.length]||S.room.players[0]}
 function isMyCzar(){return czar().id===S.myId}
-function startGame(){if(NET.mode==='guest'){toast('Só o anfitrião começa a partida');return}fixHost();if(!amHost()){toast('Só o anfitrião começa a partida');return}endShown=false;const r=S.room;const seenIds=new Set();r.players=r.players.filter(p=>{if(seenIds.has(p.id))return false;seenIds.add(p.id);return true});if(!r.players.some(p=>p.id===S.myId))return;r.players.forEach(p=>p.score=0);clearInterval(timerInt);clearTimeout(revealTimer);let firstCzar=r.players.findIndex(p=>p.id!==S.myId&&!p.bot);if(firstCzar<0)firstCzar=r.players.findIndex(p=>!p.bot);r.rules.hand=HAND_SIZE;G={black:shuffle(BLACK),blackDiscard:[],white:shuffle(WHITE),whiteDiscard:[],round:1,czarIdx:firstCzar>=0?firstCzar:0,hands:{},subs:[],selected:[],phase:'choose',voting:false,currentBlack:null,sid:++gameSeq};r.players.forEach(p=>{G.hands[p.id]=G.white.splice(0,HAND_SIZE)});go('game');nextRound(true)}
+function startGame(){if(NET.mode==='guest'){toast('Só o anfitrião começa a partida');return}fixHost();if(!amHost()){toast('Só o anfitrião começa a partida');return}armHostOnDisconnect();startHostHeartbeat();endShown=false;const r=S.room;const seenIds=new Set();r.players=r.players.filter(p=>{if(seenIds.has(p.id))return false;seenIds.add(p.id);return true});if(!r.players.some(p=>p.id===S.myId))return;r.players.forEach(p=>p.score=0);clearInterval(timerInt);clearTimeout(revealTimer);let firstCzar=r.players.findIndex(p=>p.id!==S.myId&&!p.bot);if(firstCzar<0)firstCzar=r.players.findIndex(p=>!p.bot);r.rules.hand=HAND_SIZE;G={black:shuffle(BLACK),blackDiscard:[],white:shuffle(WHITE),whiteDiscard:[],round:1,czarIdx:firstCzar>=0?firstCzar:0,hands:{},subs:[],selected:[],phase:'choose',voting:false,currentBlack:null,sid:++gameSeq};r.players.forEach(p=>{G.hands[p.id]=G.white.splice(0,HAND_SIZE)});go('game');nextRound(true)}
 function drawBlack(){ensureDecks();if(!G.black.length){if(G.blackDiscard.length){G.black=shuffle(G.blackDiscard);G.blackDiscard=[]}else{G.black=shuffle(BLACK.filter(b=>!G.currentBlack||b[0]!==G.currentBlack[0]));if(!G.black.length)G.black=shuffle(BLACK)}if(G.currentBlack&&G.black.length>1&&G.black[G.black.length-1][0]===G.currentBlack[0]){const t=G.black[0];G.black[0]=G.black[G.black.length-1];G.black[G.black.length-1]=t}}return G.black.pop()}
 function syncNextControls(){const can=amHost();const b1=document.getElementById('nextBtn');if(b1)b1.style.display=can?'':'none';const b2=document.getElementById('nextBtn2');if(b2)b2.style.display=can?'':'none';const w=document.getElementById('nextWait');if(w)w.style.display=can?'none':'block'}
 function nextRound(first){if(NET.mode==='guest'){if(first!==true)toast('Só o anfitrião inicia a próxima rodada');return}if(first!==true){fixHost();if(!amHost()){toast('Só o anfitrião inicia a próxima rodada');return}}if(!G)return;if(first!==true){if(G.over){showEnd(G.overWinner);return}if(G.phase!=='result')return}clearTimeout(revealTimer);ensureDecks();S.room.rules.hand=HAND_SIZE;if(!first){G.round++;G.czarIdx++;if(S.room.players.some(p=>!p.bot)){let gd=0;while(czar().bot&&gd<=S.room.players.length){G.czarIdx++;gd++}}discardPlayedCards();discardCurrentBlack()}G.selected=[];G.subs=[];G.revealed=0;G.winnerId=null;G.winnerName=null;G.phase='choose';G.currentBlack=drawBlack();refillHands();G.voting=hasVoting();G.expectedIds=G.voting?S.room.players.filter(p=>p.id!==czar().id).map(p=>p.id):S.room.players.map(p=>p.id);renderGame();startTimer();scheduleBots();if(G.voting&&isMyCzar())showWaiting();broadcast()}
@@ -1037,15 +1045,32 @@ try{var __fitObs=new MutationObserver(function(){requestAnimationFrame(fitCards)
 function hostStatusText(){return 'Online — sala aberta no servidor: amigos entram pelo link ou com o código, cada um no seu celular.'}
 function refreshNetStatus(){if(NET.mode!=='host')return;const ns=document.getElementById('netStatus');if(ns&&S&&S.room)ns.textContent=hostStatusText()}
 function detachListeners(){(NET.listeners||[]).forEach(function(l){try{l.ref.off(l.ev,l.cb)}catch(e){}});NET.listeners=[]}
-function destroyNet(){if(GUEST_WATCHDOG){clearInterval(GUEST_WATCHDOG);GUEST_WATCHDOG=null}detachListeners();NET={mode:'local',myPid:null,code:'',listeners:[],guestState:null,electionFor:null,prevHostPid:null,migrating:false}}
+function destroyNet(){if(GUEST_WATCHDOG){clearInterval(GUEST_WATCHDOG);GUEST_WATCHDOG=null}stopHostHeartbeat();detachListeners();NET={mode:'local',myPid:null,code:'',listeners:[],guestState:null,electionFor:null,prevHostPid:null,migrating:false}}
 function fbListen(ref,ev,cb){ref.on(ev,cb);NET.listeners.push({ref:ref,ev:ev,cb:cb})}
+/* Presença do anfitrião: registra no servidor a remoção do próprio nó
+   players/<pid> quando a conexão cair (onDisconnect). O registro vale
+   só pra conexão atual: se o socket cair e voltar sem a página fechar,
+   o registro antigo se perde — por isso ele é rearmado a cada
+   reconexão pelo padrão .info/connected, além de ser refeito na
+   criação da sala, no início da partida e quando um convidado assume
+   como anfitrião. */
+function armHostOnDisconnect(){if(FB_CLOSING||NET.mode!=='host'||!NET.code||!NET.myPid)return;const ref=fbRef('rooms/'+NET.code+'/players/'+NET.myPid);if(ref){try{ref.onDisconnect().remove()}catch(e){}}}
+function armHostPresence(){armHostOnDisconnect();if(NET.connArmed)return;const db=fbDb();if(!db)return;NET.connArmed=true;fbListen(db.ref('.info/connected'),'value',function(snap){if(snap&&snap.val()===true)armHostOnDisconnect()})}
+/* Batimento do anfitrião: a cada 4s renova meta.updatedAt e o
+   roomIndex/<CODIGO>.updatedAt enquanto este aparelho estiver na sala
+   como anfitrião — inclusive durante a fase de escolha sem nenhuma
+   ação. Usa update só do updatedAt, nunca reescreve o meta inteiro,
+   pra não atropelar uma transferência de anfitrião em andamento. */
+function startHostHeartbeat(){if(HOST_HEARTBEAT||NET.mode!=='host')return;HOST_HEARTBEAT=setInterval(function(){if(FB_CLOSING||NET.mode!=='host'||!S||!S.room||!NET.code)return;const ts=Date.now();const mref=fbRef('rooms/'+NET.code+'/meta');if(mref){try{mref.update({updatedAt:ts})}catch(e){}}fbTouchIndex(NET.code,ts)},4000)}
+function stopHostHeartbeat(){if(HOST_HEARTBEAT){clearInterval(HOST_HEARTBEAT);HOST_HEARTBEAT=null}}
 /* Índice público de salas (/roomIndex/CODIGO): criado pelo anfitrião junto
    com a sala, com {hostUid, updatedAt, closed}. Não guarda nada privado —
    só o uid do anfitrião, o horário da última atualização e se a sala já
    encerrou. É ele que permite à limpeza achar as salas abandonadas sem
    listar /rooms inteiro (o que as regras do banco não permitem mais, pra
    ninguém ler as mãos alheias). O anfitrião renova o updatedAt do índice a
-   cada broadcast, junto com o meta.updatedAt; quem assume como novo
+   cada broadcast e pelo batimento (a cada poucos segundos), junto com o
+   meta.updatedAt; quem assume como novo
    anfitrião grava o próprio uid no hostUid do índice; ao encerrar a sala
    de vez (último humano saindo), o índice é marcado closed antes de ser
    apagado junto com a sala. Se a conexão do anfitrião cair sem aviso, o
@@ -1059,8 +1084,8 @@ function fbListen(ref,ev,cb){ref.on(ev,cb);NET.listeners.push({ref:ref,ev:ev,cb:
    bots ou vazias — todo mundo saiu sem apagar). Pra checar, lê apenas
    rooms/CODIGO/meta e rooms/CODIGO/players da sala candidata — nunca a
    sala inteira, nunca as mãos. Salas ativas renovam o updatedAt a cada
-   broadcast do anfitrião e mantêm humanos na lista, então nunca caem
-   aqui. A limpeza roda antes da criação da nova sala e nunca apaga a
+   broadcast e pelo batimento do anfitrião e mantêm humanos na lista,
+   então nunca caem aqui. A limpeza roda antes da criação da nova sala e nunca apaga a
    sala ao fim da partida — o 'Jogar de novo' reutiliza a mesma sala e
    o mesmo código. */
 const STALE_ROOM_MS=24*60*60*1000;
@@ -1080,17 +1105,41 @@ function resetRoundAfterCzarLeft(msg){clearTimeout(revealTimer);clearInterval(ti
 function joinOnline(code,name,err){const db=fbDb();const btn=document.getElementById('joinBtn');btn.disabled=true;btn.textContent='Conectando à sala…';function failJoin(msg){btn.disabled=false;btn.textContent='Entrar';err.style.display='block';err.textContent=msg}fbEnsureAuth().then(function(){joinOnlineAuthed(code,name,err,db,btn,failJoin)}).catch(function(){failJoin('Não consegui fazer o login anônimo no servidor do jogo. Verifique sua internet e tente de novo — sem login não dá pra entrar na sala.')})}
 function joinOnlineAuthed(code,name,err,db,btn,failJoin){const ref=db.ref('rooms/'+code);ref.child('meta').once('value').then(function(msnap){if(!msnap.exists()){failJoin('Sala não encontrada. Confira o código e peça pro anfitrião deixar a sala aberta.');return}const meta=msnap.val();if(meta.closed){failJoin('Sala encerrada. Peça pro anfitrião criar uma sala nova.');return}ref.child('players').once('value').then(function(psnap){const players=psnap.val()||{};const anyHuman=Object.keys(players).some(function(k){const p=players[k];return p&&!p.bot});if(!anyHuman){failJoin('Sala encerrada. Peça pro anfitrião criar uma sala nova.');return}const count=Object.keys(players).length;const maxp=(meta.rules&&meta.rules.maxp)||12;if(count>=maxp){failJoin('Sala cheia.');return}destroyNet();FB_CLOSING=false;NET.mode='guest';NET.code=code;const pid='p'+Date.now()+(++idSeq)+Math.floor(Math.random()*99999);NET.myPid=pid;NET.guestState={meta:null,players:null,game:null,myHand:null};const me={id:pid,name:name,score:0,color:COLORS[count%COLORS.length],bot:false,uid:FB_UID||'',ord:Date.now()};const pref=ref.child('players/'+pid);pref.set(me).then(function(){try{pref.onDisconnect().remove()}catch(e){}guestListen(ref,code);btn.disabled=false;btn.textContent='Entrar';toast('Você entrou na sala '+code)}).catch(function(){failJoin('Não consegui entrar na sala. Tente de novo.')})}).catch(function(){failJoin('Não consegui conectar ao servidor. Verifique sua internet e tente de novo.')})}).catch(function(){failJoin('Não consegui conectar ao servidor. Verifique sua internet e tente de novo.')})}
 function guestListen(ref,code){const gs=NET.guestState;fbListen(ref.child('meta'),'value',function(snap){if(NET.mode!=='guest')return;if(!snap.exists()){if(gs.meta)guestRoomClosed('A sala foi encerrada — a partida acabou.');return}const nm=snap.val();if(gs.meta&&nm&&nm.host&&gs.meta.host&&nm.host!==gs.meta.host)NET.prevHostPid=gs.meta.host;gs.meta=nm;if(gs.meta&&gs.meta.closed){guestRoomClosed('A sala foi encerrada — a partida acabou.');return}fbGuestApply()});fbListen(ref.child('players'),'value',function(snap){if(NET.mode!=='guest')return;gs.players=snap.val()||{};fbGuestApply()});fbListen(ref.child('game'),'value',function(snap){if(NET.mode!=='guest')return;gs.game=snap.val();fbGuestApply()});fbListen(ref.child('hands/'+NET.myPid),'value',function(snap){if(NET.mode!=='guest')return;gs.myHand=fbArr(snap.val());fbGuestApply()});if(!GUEST_WATCHDOG)GUEST_WATCHDOG=setInterval(guestWatchdog,2000)}
-function fbGuestApply(){const gs=NET.guestState;if(!gs||!gs.meta||NET.mode!=='guest')return;if(!S)S={room:null,myId:NET.myPid};const players=Object.keys(gs.players||{}).map(function(k){return gs.players[k]}).sort(function(a,b){return (a.ord||0)-(b.ord||0)});if(!players.some(function(p){return p.id===NET.myPid}))return;if(gs.meta.host===NET.myPid){becomeHost();return}if(!gs.meta.host||!players.some(function(p){return p.id===gs.meta.host})){scheduleElection(NET.code,gs.meta.host||'');return}const room={code:gs.meta.code,name:gs.meta.name,pass:'',rules:gs.meta.rules,players:players,host:gs.meta.host,creator:gs.meta.creator};if(!gs.game){applySnap({room:room,screen:'lobby',timeLeft:null});return}const g=gs.game;const subs=fbArr(g.subs).map(function(s){if(g.phase==='choose')return{playerId:s.playerId,count:(s.count!=null?s.count:fbArr(s.cards).length)};return{playerId:s.playerId,cards:fbArr(s.cards)}});applySnap({room:room,screen:g.ended?'end':'game',timeLeft:(g.timeLeft!=null?g.timeLeft:null),end:{winnerName:g.overWinnerName||'',points:room.rules.points},game:{phase:g.phase,round:g.round,black:[g.black?g.black.t:'',g.black?g.black.n:1],voting:!!g.voting,czarId:g.czarId,myHand:gs.myHand||[],submittedMe:subs.some(function(s){return s.playerId===NET.myPid}),revealed:g.revealed||0,winnerId:g.winnerId||null,winnerName:g.winnerName||null,over:!!g.over,subs:subs}})}
+function fbGuestApply(){const gs=NET.guestState;if(!gs||!gs.meta||NET.mode!=='guest')return;if(!S)S={room:null,myId:NET.myPid};const players=Object.keys(gs.players||{}).map(function(k){return gs.players[k]}).sort(function(a,b){return (a.ord||0)-(b.ord||0)});if(!players.some(function(p){return p.id===NET.myPid}))return;if(gs.meta.host===NET.myPid){becomeHost();return}if(hostGoneOrStale(gs,players)){scheduleElection(NET.code,gs.meta.host||'');return}const room={code:gs.meta.code,name:gs.meta.name,pass:'',rules:gs.meta.rules,players:players,host:gs.meta.host,creator:gs.meta.creator};if(!gs.game){applySnap({room:room,screen:'lobby',timeLeft:null});return}const g=gs.game;const subs=fbArr(g.subs).map(function(s){if(g.phase==='choose')return{playerId:s.playerId,count:(s.count!=null?s.count:fbArr(s.cards).length)};return{playerId:s.playerId,cards:fbArr(s.cards)}});applySnap({room:room,screen:g.ended?'end':'game',timeLeft:(g.timeLeft!=null?g.timeLeft:null),end:{winnerName:g.overWinnerName||'',points:room.rules.points},game:{phase:g.phase,round:g.round,black:[g.black?g.black.t:'',g.black?g.black.n:1],voting:!!g.voting,czarId:g.czarId,myHand:gs.myHand||[],submittedMe:subs.some(function(s){return s.playerId===NET.myPid}),revealed:g.revealed||0,winnerId:g.winnerId||null,winnerName:g.winnerName||null,over:!!g.over,subs:subs}})}
 function guestRoomClosed(msg){destroyNet();clearInterval(timerInt);clearTimeout(revealTimer);G=null;S=null;endShown=false;toast(msg);go('home')}
-/* Eleição de novo anfitrião: quando o pid de meta.host some da lista de
-   jogadores (o anfitrião fechou a aba/desconectou e o onDisconnect
-   removeu só o nó dele), cada convidado agenda uma tentativa com atraso
-   aleatório curto. Quem tenta lê os jogadores, sorteia um humano entre
-   os restantes (bots nunca entram no sorteio) e grava via transação em
-   meta — a transação só grava se o host antigo continuar ausente, então
-   a eleição acontece uma única vez: o primeiro a comitar vence e os
-   demais abortam. O vencedor é detectado por todos no listener de meta
-   e assume em becomeHost(); o índice tem o hostUid atualizado. */
+/* O anfitrião é dado como morto quando o pid dele some da lista de
+   jogadores (o onDisconnect removeu o nó dele) OU quando o batimento
+   dele para: meta.updatedAt parado há mais de 12 segundos significa
+   aba fechada ou conexão morta sem o onDisconnect ter disparado. Foi
+   esse segundo caso que travou a transferência ao vivo: o nó do
+   anfitrião continuava presente em players e o updatedAt congelado no
+   último broadcast, então a eleição por ausência nunca disparava. As
+   regras do banco aceitam a troca de anfitrião também pelo batimento
+   parado (mais de 15s), desde que o novo anfitrião seja um humano
+   presente na sala — se uma tentativa cair na janela entre 12s e 15s
+   e for recusada, o vigia tenta de novo em poucos segundos. */
+function hostGoneOrStale(gs,players){
+  if(!gs||!gs.meta)return false;
+  if(!gs.meta.host)return true;
+  if(!players.some(function(p){return p.id===gs.meta.host}))return true;
+  const u=gs.meta.updatedAt;
+  return typeof u==='number'&&isFinite(u)&&(Date.now()-u>12000);
+}
+/* Eleição de novo anfitrião: quando o anfitrião é dado como morto —
+   o pid de meta.host sumiu da lista de jogadores (ele fechou a
+   aba/desconectou e o onDisconnect removeu só o nó dele) ou o
+   batimento dele parou (updatedAt congelado) —, cada convidado agenda
+   uma tentativa com atraso aleatório curto. Quem tenta relê jogadores
+   e meta, confirma a morte (ausência ou batimento parado), sorteia um
+   humano entre os restantes (bots nunca entram no sorteio, e o
+   anfitrião morto fica fora) e grava via transação em meta — a
+   transação só grava se o host antigo continuar sendo o anfitrião,
+   então a eleição acontece uma única vez: o primeiro a comitar vence
+   e os demais abortam. O vencedor é detectado por todos no listener
+   de meta e assume em becomeHost(), que remove o nó do anfitrião
+   antigo (se ele ainda estiver lá), processa as actions pendentes
+   pelos listeners de anfitrião e continua a partida; o índice tem o
+   hostUid atualizado. */
 function scheduleElection(code,oldHostPid){
   if(NET.mode!=='guest'||!code)return;
   const key=code+'|'+(oldHostPid||'');
@@ -1100,9 +1149,11 @@ function scheduleElection(code,oldHostPid){
   const delay=400+Math.floor(Math.random()*1200);
   setTimeout(function(){runElection(code,oldHostPid||'')},delay);
 }
-/* Vigia do convidado (a cada 2s): se o anfitrião sumiu da lista de
-   jogadores — aba fechada, conexão caída, onDisconnect dele removeu só
-   o nó de jogador — garante que uma eleição esteja em andamento: se a
+/* Vigia do convidado (a cada 2s): se o anfitrião morreu — sumiu da
+   lista de jogadores (aba fechada, conexão caída, onDisconnect dele
+   removeu só o nó de jogador) ou o batimento dele parou (updatedAt
+   congelado há mais de 12s, o caso em que o onDisconnect não
+   disparou) — garante que uma eleição esteja em andamento: se a
    anterior travou ou falhou, agenda outra. Se a eleição já me escolheu
    e o becomeHost ainda não rodou, roda agora. Sem isso, uma única
    tentativa perdida deixava a partida congelada pra sempre, porque
@@ -1113,7 +1164,7 @@ function guestWatchdog(){
   const players=Object.keys(gs.players||{}).map(function(k){return gs.players[k]});
   if(!players.some(function(p){return p.id===NET.myPid}))return;
   if(gs.meta.host===NET.myPid){becomeHost();return}
-  if(!gs.meta.host||!players.some(function(p){return p.id===gs.meta.host})){
+  if(hostGoneOrStale(gs,players)){
     if(NET.electionFor&&Date.now()-(NET.electionAt||0)>7000)NET.electionFor=null;
     scheduleElection(NET.code,gs.meta.host||'');
   }
@@ -1121,14 +1172,23 @@ function guestWatchdog(){
 function runElection(code,oldHostPid){
   if(NET.mode!=='guest'||NET.code!==code)return;
   const pref=fbRef('rooms/'+code+'/players');if(!pref){NET.electionFor=null;return}
-  pref.once('value').then(function(psnap){
+  const mref=fbRef('rooms/'+code+'/meta');if(!mref){NET.electionFor=null;return}
+  Promise.all([pref.once('value'),mref.once('value')]).then(function(rs){
     if(NET.mode!=='guest'||NET.code!==code)return;
-    const players=psnap.val()||{};
-    if(oldHostPid&&players[oldHostPid]){NET.electionFor=null;return}
-    const humans=Object.keys(players).map(function(k){return players[k]}).filter(function(p){return p&&p.id&&!p.bot});
+    const players=rs[0].val()||{};
+    const meta=rs[1].val();
+    if(!meta||meta.closed){NET.electionFor=null;return}
+    if((meta.host||'')!==oldHostPid){NET.electionFor=null;return}
+    /* Confirma a morte do anfitrião na leitura fresca: ou o nó dele
+       sumiu de players, ou o batimento parou (updatedAt há mais de
+       12s). Se ele estiver presente e com o batimento vivo, era só um
+       soluço de rede — aborta sem trocar o anfitrião. */
+    const absent=!oldHostPid||!players[oldHostPid];
+    const stale=typeof meta.updatedAt==='number'&&isFinite(meta.updatedAt)&&(Date.now()-meta.updatedAt>12000);
+    if(!absent&&!stale){NET.electionFor=null;return}
+    const humans=Object.keys(players).map(function(k){return players[k]}).filter(function(p){return p&&p.id&&!p.bot&&p.id!==oldHostPid});
     if(!humans.length){NET.electionFor=null;return}
     const pick=humans[Math.floor(Math.random()*humans.length)];
-    const mref=fbRef('rooms/'+code+'/meta');if(!mref){NET.electionFor=null;return}
     try{mref.transaction(function(meta){
       if(!meta)return undefined;
       if(meta.closed)return undefined;
@@ -1157,11 +1217,15 @@ function becomeHost(){
   const code=NET.code,myPid=NET.myPid,prevHostPid=NET.prevHostPid||null;
   const ref=fbRef('rooms/'+code);if(!ref){NET.migrating=false;return}
   detachListeners();
+  NET.connArmed=false;
   NET.mode='host';
   if(GUEST_WATCHDOG){clearInterval(GUEST_WATCHDOG);GUEST_WATCHDOG=null}
   /* Novo anfitrião também sai pelo onDisconnect: se ESTA aba fechar, o
-     nó de jogador some e os restantes elegem o próximo anfitrião. */
-  try{ref.child('players/'+myPid).onDisconnect().remove()}catch(e){}
+     nó de jogador some e os restantes elegem o próximo anfitrião. A
+     presença é armada pelo padrão .info/connected (rearma a cada
+     reconexão) e o batimento volta a rodar, pra esta aba também provar
+     que está viva enquanto for a anfitriã da sala. */
+  armHostPresence();startHostHeartbeat();
   clearInterval(timerInt);timerInt=null;clearTimeout(revealTimer);
   const players0=Object.keys(gs.players||{}).map(function(k){return gs.players[k]}).sort(function(a,b){return (a.ord||0)-(b.ord||0)});
   const room={code:gs.meta.code||code,name:gs.meta.name,pass:'',rules:gs.meta.rules,players:players0,host:myPid,creator:myPid};
