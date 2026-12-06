@@ -906,6 +906,52 @@ function drawWhiteCard(){ensureDecks();if(!G.white.length&&!reshuffleWhiteDiscar
 function refillHands(){ensureDecks();if(!S||!S.room||!G.hands)return;S.room.players.forEach(p=>{if(!G.hands[p.id])G.hands[p.id]=[];while(G.hands[p.id].length<HAND_SIZE){const c=drawWhiteCard();if(c===null||c===undefined)break;G.hands[p.id].push(c)}})}
 function discardPlayedCards(){ensureDecks();if(!G.subs)return;G.subs.forEach(s=>{if(s&&Array.isArray(s.cards))G.whiteDiscard.push(...s.cards)})}
 function discardCurrentBlack(){ensureDecks();if(G.currentBlack)G.blackDiscard.push(G.currentBlack)}
+/* Reconstrução dos baralhos na transferência de anfitrião: os baralhos
+   persistidos (game.decks) podem vir defasados em relação às mãos e às
+   jogadas salvas, e carta repetida ou ressuscitada quebra a partida
+   (carta já jogada reaparecendo na mão, carta preta repetida na rodada
+   seguinte). A reconstrução confere tudo contra o estado real: cada
+   carta branca só pode estar num lugar — jogada (subs), numa mão, no
+   descarte ou no baralho, nessa ordem de prioridade — e a carta que
+   não estiver em lugar nenhum (perdida numa leitura que falhou) volta
+   pro baralho embaralhada. No fim, baralho + descarte + mãos + jogadas
+   somam exatamente as 398 brancas, sem duplicar nenhuma; o mesmo vale
+   pras pretas, com a carta preta atual fora do baralho e do descarte. */
+function sanitizeTakeoverDecks(){
+  if(!G)return;ensureDecks();
+  const usedW=new Set();
+  const takeW=function(arr){const out=[];(arr||[]).forEach(function(c){if(typeof c==='string'&&!usedW.has(c)){usedW.add(c);out.push(c)}});return out};
+  if(Array.isArray(G.subs))G.subs.forEach(function(s){if(s)s.cards=takeW(s.cards)});
+  if(G.hands)Object.keys(G.hands).forEach(function(pid){G.hands[pid]=takeW(G.hands[pid])});
+  G.whiteDiscard=takeW(G.whiteDiscard);
+  G.white=takeW(G.white);
+  const missingW=WHITE.filter(function(t){return !usedW.has(t)});
+  if(missingW.length)G.white=G.white.concat(shuffle(missingW));
+  const keyB=function(b){return b?b[0]+'|'+b[1]:''};
+  const usedB=new Set();if(G.currentBlack)usedB.add(keyB(G.currentBlack));
+  const takeB=function(arr){const out=[];(arr||[]).forEach(function(b){if(b&&!usedB.has(keyB(b))){usedB.add(keyB(b));out.push(b)}});return out};
+  G.blackDiscard=takeB(G.blackDiscard);
+  G.black=takeB(G.black);
+  const missingB=BLACK.filter(function(b){return !usedB.has(keyB(b))});
+  if(missingB.length)G.black=G.black.concat(shuffle(missingB));
+}
+/* Reparo das mãos ao assumir: a mão de cada jogador é relida do
+   servidor; se a leitura de alguém voltar vazia ou ausente (foi o que
+   deixou o Czar antigo sem cartas pra sempre — e o primeiro broadcast
+   do novo anfitrião ainda gravava a mão vazia por cima da salva), o
+   novo anfitrião distribui cartas do baralho reconstruído na hora, até
+   completar 8. Quem já jogou nesta rodada e tem cartas na mão fica
+   como está; a reposição de todo mundo acontece no início de cada
+   rodada (refillHands em nextRound). */
+function repairTakeoverHands(){
+  if(!G||!S||!S.room)return;ensureDecks();if(!G.hands)G.hands={};
+  S.room.players.forEach(function(p){
+    if(!Array.isArray(G.hands[p.id]))G.hands[p.id]=[];
+    const played=!!(G.subs&&G.subs.some(function(s){return s.playerId===p.id}));
+    if(G.hands[p.id].length&&played)return;
+    while(G.hands[p.id].length<HAND_SIZE){const c=drawWhiteCard();if(c===null||c===undefined)break;G.hands[p.id].push(c)}
+  });
+}
 function freshWhite(){reshuffleWhiteDiscard();return G?G.white:[]}
 function go(id){document.querySelectorAll('.screen').forEach(s=>{s.classList.remove('active');s.scrollTop=0});const el=document.getElementById('screen-'+id);el.classList.add('active');el.scrollTop=0;el.querySelectorAll('.hand,.players,#resultBox,form').forEach(x=>x.scrollTop=0);window.scrollTo({top:0});try{applyDynamicLayout();requestAnimationFrame(fitCards)}catch(e){}}
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2400)}
@@ -941,13 +987,34 @@ function isMyCzar(){return czar().id===S.myId}
 function startGame(){if(NET.mode==='guest'){toast('Só o anfitrião começa a partida');return}fixHost();if(!amHost()){toast('Só o anfitrião começa a partida');return}armHostOnDisconnect();startHostHeartbeat();endShown=false;const r=S.room;const seenIds=new Set();r.players=r.players.filter(p=>{if(seenIds.has(p.id))return false;seenIds.add(p.id);return true});if(!r.players.some(p=>p.id===S.myId))return;r.players.forEach(p=>p.score=0);clearInterval(timerInt);clearTimeout(revealTimer);let firstCzar=r.players.findIndex(p=>p.id!==S.myId&&!p.bot);if(firstCzar<0)firstCzar=r.players.findIndex(p=>!p.bot);r.rules.hand=HAND_SIZE;G={black:shuffle(BLACK),blackDiscard:[],white:shuffle(WHITE),whiteDiscard:[],round:1,czarIdx:firstCzar>=0?firstCzar:0,hands:{},subs:[],selected:[],phase:'choose',voting:false,currentBlack:null,sid:++gameSeq};r.players.forEach(p=>{G.hands[p.id]=G.white.splice(0,HAND_SIZE)});go('game');nextRound(true)}
 function drawBlack(){ensureDecks();if(!G.black.length){if(G.blackDiscard.length){G.black=shuffle(G.blackDiscard);G.blackDiscard=[]}else{G.black=shuffle(BLACK.filter(b=>!G.currentBlack||b[0]!==G.currentBlack[0]));if(!G.black.length)G.black=shuffle(BLACK)}if(G.currentBlack&&G.black.length>1&&G.black[G.black.length-1][0]===G.currentBlack[0]){const t=G.black[0];G.black[0]=G.black[G.black.length-1];G.black[G.black.length-1]=t}}return G.black.pop()}
 function syncNextControls(){const can=amHost();const b1=document.getElementById('nextBtn');if(b1)b1.style.display=can?'':'none';const b2=document.getElementById('nextBtn2');if(b2)b2.style.display=can?'':'none';const w=document.getElementById('nextWait');if(w)w.style.display=can?'none':'block'}
-function nextRound(first){if(NET.mode==='guest'){if(first!==true)toast('Só o anfitrião inicia a próxima rodada');return}if(first!==true){fixHost();if(!amHost()){toast('Só o anfitrião inicia a próxima rodada');return}}if(!G)return;if(first!==true){if(G.over){showEnd(G.overWinner);return}if(G.phase!=='result')return}clearTimeout(revealTimer);ensureDecks();S.room.rules.hand=HAND_SIZE;if(!first){G.round++;G.czarIdx++;if(S.room.players.some(p=>!p.bot)){let gd=0;while(czar().bot&&gd<=S.room.players.length){G.czarIdx++;gd++}}discardPlayedCards();discardCurrentBlack()}G.selected=[];G.subs=[];G.revealed=0;G.winnerId=null;G.winnerName=null;G.phase='choose';G.currentBlack=drawBlack();refillHands();G.voting=hasVoting();G.expectedIds=G.voting?S.room.players.filter(p=>p.id!==czar().id).map(p=>p.id):S.room.players.map(p=>p.id);renderGame();startTimer();scheduleBots();if(G.voting&&isMyCzar())showWaiting();broadcast()}
+function nextRound(first){if(NET.mode==='guest'){if(first!==true)toast('Só o anfitrião inicia a próxima rodada');return}if(first!==true){fixHost();if(!amHost()){toast('Só o anfitrião inicia a próxima rodada');return}}if(!G)return;if(first!==true){if(G.over){showEnd(G.overWinner);return}if(G.phase!=='result')return}clearTimeout(revealTimer);ensureDecks();S.room.rules.hand=HAND_SIZE;if(!first){G.round++;G.czarIdx++;if(S.room.players.some(p=>!p.bot)){let gd=0;while(czar().bot&&gd<=S.room.players.length){G.czarIdx++;gd++}}discardPlayedCards();discardCurrentBlack()}G.selected=[];G.subs=[];G.revealed=0;G.tookOver=false;G.winnerId=null;G.winnerName=null;G.phase='choose';G.currentBlack=drawBlack();refillHands();G.voting=hasVoting();G.expectedIds=G.voting?S.room.players.filter(p=>p.id!==czar().id).map(p=>p.id):S.room.players.map(p=>p.id);renderGame();startTimer();scheduleBots();if(G.voting&&isMyCzar())showWaiting();broadcast()}
 function scheduleBots(){const rid=G.round,sid=G.sid;const vote=roundVoting();S.room.players.filter(p=>p.bot&&(!vote||p.id!==czar().id)).forEach((p,i)=>{setTimeout(()=>{if(!G||G.sid!==sid||G.round!==rid||G.phase!=='choose')return;botSubmit(p.id)},700+i*650+Math.floor(Math.random()*500))})}
 function botSubmit(pid){if(G.subs.some(s=>s.playerId===pid))return;const need=G.currentBlack[1];const hand=G.hands[pid];if(!hand||hand.length<need)return;const idxs=[];while(idxs.length<need){const i=Math.floor(Math.random()*hand.length);if(!idxs.includes(i))idxs.push(i)}const cards=idxs.map(i=>hand[i]);G.subs.push({playerId:pid,cards});G.hands[pid]=hand.filter((c,idx)=>!idxs.includes(idx));if(G.subs.some(s=>s.playerId===S.myId)||(roundVoting()&&isMyCzar()))showWaiting();broadcast();checkAllSubmitted()}
 function checkAllSubmitted(){if(!G||G.phase!=='choose')return;const expected=G.expectedIds?S.room.players.filter(p=>G.expectedIds.includes(p.id)):S.room.players.filter(p=>p.id!==czar().id);if(!expected.length)return;const done=expected.every(p=>{const s=G.subs.find(x=>x.playerId===p.id);return !!s&&s.cards.length===G.currentBlack[1]});if(done){if(roundVoting())startReveal();else startAnswerReveal()}}
+/* Revelação forçada das jogadas já enviadas (rodada retomada na
+   transferência com o tempo esgotado): quem devia jogar e não enviou
+   fica fora desta rodada; as cartas enviadas são reveladas
+   normalmente, com ou sem votação. */
+function forceRevealSubmitted(){
+  if(!G||G.phase!=='choose'||!G.subs.length)return false;
+  if(roundVoting())startReveal(true);else startAnswerReveal();
+  return G.phase!=='choose';
+}
+/* Fim do tempo na fase de escolha de uma rodada retomada na
+   transferência de anfitrião: nunca congela em 0s. Se todos os
+   esperados já jogaram, a revelação dispara; com pelo menos uma
+   jogada enviada, revelam-se as enviadas; se ninguém jogou, a rodada
+   reinicia com o mesmo Czar. */
+function resolveChooseTimeout(){
+  if(!G||G.phase!=='choose')return;
+  checkAllSubmitted();
+  if(!G||G.phase!=='choose')return;
+  if(G.subs.length)forceRevealSubmitted();
+  else resetRoundAfterCzarLeft('O tempo acabou e ninguém jogou — rodada reiniciada');
+}
 function showWaiting(){if(G.phase!=='choose')return;document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';document.getElementById('revealBar').style.display='none';const rb=document.getElementById('resultBar');if(rb)rb.style.display='none';const need=G.expectedIds?G.expectedIds.length:(roundVoting()?S.room.players.length-1:S.room.players.length);document.getElementById('judgeTitle').textContent=`Aguardando os outros jogadores… (${G.subs.length}/${need})`;let slots='';for(let i=0;i<need;i++){slots+=i<G.subs.length?`<div class="sub facedown">Carta virada</div>`:`<div class="sub facedown pending">Aguardando…</div>`}document.getElementById('submissions').innerHTML=slots;applyDynamicLayout();requestAnimationFrame(fitCards)}
 function startTimer(from){clearInterval(timerInt);const total=S.room.rules.timer;timeLeft=(typeof from==='number'&&isFinite(from)&&from>0)?Math.min(Math.round(from),total):total;const txt=document.getElementById('timerText');txt.textContent=timeLeft+'s';timerInt=setInterval(()=>{timeLeft--;txt.textContent=Math.max(0,timeLeft)+'s';if(NET.mode==='host')sendTick();if(timeLeft<=0){clearInterval(timerInt);onTimeout()}},1000)}
-function onTimeout(){if(!G)return;if(G.phase==='judge'&&roundVoting()&&czar().bot){const el=eligibleSubs();const s=el[Math.floor(Math.random()*el.length)];if(s)pickWinner(s.playerId);return}if(G.phase==='choose'){if(G.subs.some(s=>s.playerId===S.myId))return;toast(roundVoting()&&isMyCzar()?'Tempo esgotado — aguardando os outros jogadores':'Tempo esgotado — escolha sua carta e confirme quando quiser')}else if(G.phase==='judge'&&isMyCzar()){toast('Tempo esgotado — escolha a carta vencedora')}}
+function onTimeout(){if(!G)return;if(G.phase==='judge'&&roundVoting()&&czar().bot){const el=eligibleSubs();const s=el[Math.floor(Math.random()*el.length)];if(s)pickWinner(s.playerId);return}if(G.phase==='choose'){if(G.tookOver){resolveChooseTimeout();return}if(G.subs.some(s=>s.playerId===S.myId))return;toast(roundVoting()&&isMyCzar()?'Tempo esgotado — aguardando os outros jogadores':'Tempo esgotado — escolha sua carta e confirme quando quiser')}else if(G.phase==='judge'&&isMyCzar()){toast('Tempo esgotado — escolha a carta vencedora')}}
 function renderGame(){const c=czar();const vote=roundVoting();document.getElementById('roundLabel').textContent='Rodada '+G.round+(isInfinite()?' · ∞ sem pontos':'');document.getElementById('blackText').textContent=G.currentBlack[0];document.getElementById('turnLabel').textContent=!vote?`Escolha ${G.currentBlack[1]} carta(s) — todo mundo joga, sem votação nesta rodada.`:isMyCzar()?'Você é o Czar — você julga esta rodada.':`Czar: ${c.name} — escolha ${G.currentBlack[1]} carta(s).`;document.getElementById('phaseChoose').style.display=(isMyCzar()&&vote)?'none':'flex';document.getElementById('phaseJudge').style.display='none';document.getElementById('phaseResult').style.display='none';document.getElementById('nextBtn').textContent='Próxima rodada';const nb2=document.getElementById('nextBtn2');if(nb2)nb2.textContent='Próxima rodada';const rb=document.getElementById('resultBar');if(rb)rb.style.display='none';syncRevealSegs();renderHand();renderScores();updateSubmitBtn();applyDynamicLayout()}
 function renderHand(){const hand=G.hands[S.myId]||[];const need=G.currentBlack[1];document.getElementById('hand').innerHTML=hand.map((card,i)=>{const pos=G.selected.indexOf(i);return `<button class="wcard ${pos>=0?'sel':''}" onclick="toggleCard(${i})">${need>1&&pos>=0?`<span class="pickn">${pos+1}</span>`:''}${esc(card)}</button>`}).join('')}
 function updateSubmitBtn(){const need=G.currentBlack[1];const b=document.getElementById('submitBtn');b.disabled=G.selected.length!==need;b.textContent=need>1?`Confirmar cartas (${G.selected.length}/${need})`:'Confirmar carta'}
@@ -958,7 +1025,7 @@ function finishAnswerReveal(){if(!G||G.phase!=='reveal')return;G.phase='result';
 function answerOnly(cards){if(!cards||!cards.length)return '';if(cards.length===1)return esc(cards[0]);return cards.map((c,i)=>`<span class="subline"><span class="pickn">${i+1}</span>${esc(c)}</span>`).join('')}
 function groupedAnswer(s,i){if(!s.cards||s.cards.length<=1)return answerOnly(s.cards);const lbl=(i===undefined||i===null)?s.cards.length+' cartas em ordem':'Jogada '+(i+1)+' · '+s.cards.length+' cartas em ordem';return `<span class="grouplabel">${lbl}</span>`+answerOnly(s.cards)}
 function scheduleReveal(delay){clearTimeout(revealTimer);if(!G||G.phase!=='reveal')return;if((S.room.rules.reveal||'slow')==='manual')return;const gen=G.rgen||0,sid=G.sid;revealTimer=setTimeout(()=>{if(!G||G.sid!==sid||(G.rgen||0)!==gen||G.phase!=='reveal')return;if(S.room.rules.reveal==='manual')return;revealNext();if(G&&G.phase==='reveal')scheduleReveal(S.room.rules.reveal==='fast'?900:2800)},delay)}
-function startReveal(){if(!roundVoting()){startAnswerReveal();return}const expected=G.expectedIds?S.room.players.filter(p=>G.expectedIds.includes(p.id)):S.room.players.filter(p=>p.id!==czar().id);const allIn=expected.length>0&&expected.every(p=>{const s=G.subs.find(x=>x.playerId===p.id);return !!s&&s.cards.length===G.currentBlack[1]});if(!allIn)return;G.phase='reveal';clearInterval(timerInt);clearTimeout(revealTimer);document.getElementById('timerText').textContent='';document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';G.subs=shuffle(G.subs);G.revealed=0;G.winnerId=null;G.rgen=(G.rgen||0)+1;const rb2=document.getElementById('resultBar');if(rb2)rb2.style.display='none';document.getElementById('judgeTitle').textContent='Revelando as cartas…';document.getElementById('revealBar').style.display='block';syncRevealSegs();renderSubs();updateRevealUI();broadcast();scheduleReveal(650)}
+function startReveal(force){if(!roundVoting()){startAnswerReveal();return}const expected=G.expectedIds?S.room.players.filter(p=>G.expectedIds.includes(p.id)):S.room.players.filter(p=>p.id!==czar().id);const allIn=expected.length>0&&expected.every(p=>{const s=G.subs.find(x=>x.playerId===p.id);return !!s&&s.cards.length===G.currentBlack[1]});if(!allIn&&!force)return;G.phase='reveal';clearInterval(timerInt);clearTimeout(revealTimer);document.getElementById('timerText').textContent='';document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';G.subs=shuffle(G.subs);G.revealed=0;G.winnerId=null;G.rgen=(G.rgen||0)+1;const rb2=document.getElementById('resultBar');if(rb2)rb2.style.display='none';document.getElementById('judgeTitle').textContent='Revelando as cartas…';document.getElementById('revealBar').style.display='block';syncRevealSegs();renderSubs();updateRevealUI();broadcast();scheduleReveal(650)}
 function renderSubs(){applyDynamicLayout();const judging=G.phase==='judge';const isResult=G.phase==='result';const mine=isMyCzar();const manual=S.room.rules.reveal==='manual'&&amHost();document.getElementById('submissions').innerHTML=G.subs.map((s,i)=>{if(isResult||i<G.revealed){const isWinner=isResult&&s.playerId===G.winnerId;const owner=S.room.players.find(p=>p.id===s.playerId);const ownerHtml=isResult?`<span class="owntag">${esc(owner?owner.name:(isWinner&&G.winnerName)?G.winnerName:'Jogador')}${isWinner?' · venceu a rodada':''}</span>`:'';return `<button class="sub${isWinner?' winner':''}${isResult?' resultcard':''}${G.phase==='reveal'&&i===G.revealed-1?' revealed':''}" ${judging&&mine?`onclick="pickWinner('${s.playerId}')"`:'disabled'}>${groupedAnswer(s,i)}${ownerHtml}</button>`}return `<button class="sub facedown" ${manual&&G.phase==='reveal'?`onclick="revealNext()"`:'disabled'}>Carta virada</button>`}).join('')}
 function updateRevealUI(){const total=G.subs.length;const mode=S.room.rules.reveal||'slow';document.getElementById('revealStatus').textContent=G.phase==='reveal'?`Reveladas ${G.revealed} de ${total}${mode==='manual'?' — o anfitrião toca para revelar a próxima':''}`:'';document.getElementById('revealBtn').style.display=(G.phase==='reveal'&&mode==='manual'&&amHost())?'block':'none'}
 function finishRevealPhase(){if(!G||G.phase!=='reveal')return;if(roundVoting())finishReveal();else finishAnswerReveal()}
@@ -1095,13 +1162,18 @@ function fbMeta(){const r=S.room;return{code:r.code,name:r.name,rules:r.rules,ho
 function fbPlayerObj(p,idx){return{id:p.id,name:p.name,score:p.score,color:p.color,bot:!!p.bot,uid:(p.uid||FB_UID||''),ord:(p.ord!=null?p.ord:(idx!=null?idx+1:99))}}
 function fbPlayersObj(){const o={};S.room.players.forEach(function(p,i){o[p.id]=fbPlayerObj(p,i)});return o}
 function fbPublishPlayers(ref){S.room.players.forEach(function(p,i){try{ref.child('players/'+p.id).set(fbPlayerObj(p,i))}catch(e){}})}
-function hostListen(ref,code){fbListen(ref.child('players'),'child_added',function(snap){const p=snap.val();if(!p||!p.id||NET.mode!=='host'||!S||!S.room)return;if(S.room.players.some(function(x){return x.id===p.id}))return;if(S.room.players.length>=(S.room.rules.maxp||12)){try{ref.child('players/'+p.id).remove()}catch(e){}return}S.room.players.push({id:p.id,name:p.name||'Convidado',score:p.score||0,color:p.color||COLORS[S.room.players.length%COLORS.length],bot:!!p.bot,uid:p.uid||'',ord:p.ord});if(G&&!G.hands[p.id])G.hands[p.id]=[];if(document.getElementById('screen-lobby').classList.contains('active'))renderLobby();broadcast();toast((p.name||'Convidado')+' entrou na sala')});fbListen(ref.child('players'),'child_removed',function(snap){const p=snap.val();if(!p||!p.id||NET.mode!=='host'||!S||!S.room)return;if(p.id===S.myId)return;if(S.room.players.some(function(x){return x.id===p.id}))handleGuestLeave(p.id)});fbListen(ref.child('actions'),'child_added',function(snap){const a=snap.val();try{snap.ref.remove()}catch(e){}if(!a||NET.mode!=='host'||!S||!S.room)return;if(a.type==='submit')hostSubmit(a.from,a.cards);else if(a.type==='pick'){if(G&&G.phase==='judge'&&czar().id===a.from)pickWinner(a.target)}else if(a.type==='restart'){if(G&&G.over&&amHost()){S.room.players.forEach(function(p){p.score=0});startGame()}}else if(a.type==='leave'){handleGuestLeave(a.from)}})}
+/* Quem entra no meio da partida (ou reentra com um pid novo) recebe 8
+   cartas na hora, compradas do baralho — não fica de mão vazia
+   esperando a próxima rodada. A regra de votação e o conjunto de
+   jogadores esperados da rodada atual não mudam: ele joga a partir da
+   próxima rodada. */
+function hostListen(ref,code){fbListen(ref.child('players'),'child_added',function(snap){const p=snap.val();if(!p||!p.id||NET.mode!=='host'||!S||!S.room)return;if(S.room.players.some(function(x){return x.id===p.id}))return;if(S.room.players.length>=(S.room.rules.maxp||12)){try{ref.child('players/'+p.id).remove()}catch(e){}return}S.room.players.push({id:p.id,name:p.name||'Convidado',score:p.score||0,color:p.color||COLORS[S.room.players.length%COLORS.length],bot:!!p.bot,uid:p.uid||'',ord:p.ord});if(G){if(!G.hands[p.id])G.hands[p.id]=[];if(!G.hands[p.id].length&&!G.subs.some(function(s){return s.playerId===p.id})){while(G.hands[p.id].length<HAND_SIZE){const dc=drawWhiteCard();if(dc===null||dc===undefined)break;G.hands[p.id].push(dc)}}}if(document.getElementById('screen-lobby').classList.contains('active'))renderLobby();broadcast();toast((p.name||'Convidado')+' entrou na sala')});fbListen(ref.child('players'),'child_removed',function(snap){const p=snap.val();if(!p||!p.id||NET.mode!=='host'||!S||!S.room)return;if(p.id===S.myId)return;if(S.room.players.some(function(x){return x.id===p.id}))handleGuestLeave(p.id)});fbListen(ref.child('actions'),'child_added',function(snap){const a=snap.val();try{snap.ref.remove()}catch(e){}if(!a||NET.mode!=='host'||!S||!S.room)return;if(a.type==='submit')hostSubmit(a.from,a.cards);else if(a.type==='pick'){if(G&&G.phase==='judge'&&czar().id===a.from)pickWinner(a.target)}else if(a.type==='restart'){if(G&&G.over&&amHost()){S.room.players.forEach(function(p){p.score=0});startGame()}}else if(a.type==='leave'){handleGuestLeave(a.from)}})}
 function sendAction(msg){if(NET.mode!=='guest')return;const ref=fbRef('rooms/'+NET.code+'/actions');if(!ref)return;const a={type:msg.type,from:NET.myPid,ts:Date.now()};if(msg.cards)a.cards=msg.cards;if(msg.playerId)a.target=msg.playerId;try{ref.push(a)}catch(e){}}
 function broadcast(){if(FB_CLOSING)return;if(NET.mode!=='host'||!S||!S.room)return;const ref=fbRef('rooms/'+S.room.code);if(!ref)return;const meta=fbMeta();try{ref.child('meta').set(meta)}catch(e){}fbTouchIndex(S.room.code,meta.updatedAt);fbPublishPlayers(ref);if(!G||!G.currentBlack)return;const cz=S.room.players[G.czarIdx%S.room.players.length];const game={phase:G.phase,round:G.round,black:{t:G.currentBlack[0],n:G.currentBlack[1]},voting:!!G.voting,czarId:cz?cz.id:'',revealed:G.revealed||0,winnerId:G.winnerId||null,winnerName:G.winnerName||null,over:!!G.over,ended:!!endShown,overWinnerName:(G.overWinner&&G.overWinner.name)||null,timeLeft:timeLeft,subs:G.subs.map(function(s,i){if(G.phase==='choose')return{playerId:s.playerId,count:s.cards.length};if(G.phase==='reveal')return i<(G.revealed||0)?{playerId:s.playerId,cards:s.cards}:{playerId:s.playerId,cards:[]};return{playerId:s.playerId,cards:s.cards}}),decks:{w:deckIdxWhite(G.white),wd:deckIdxWhite(G.whiteDiscard),b:deckIdxBlack(G.black),bd:deckIdxBlack(G.blackDiscard)},hsubs:G.subs.map(function(s){return{playerId:s.playerId,cards:s.cards}}),overWinnerId:(G.overWinner&&G.overWinner.id)||null};try{ref.child('game').set(game)}catch(e){}const hands={};S.room.players.forEach(function(p){hands[p.id]=G.hands[p.id]||[]});try{ref.child('hands').set(hands)}catch(e){}}
 function sendTick(){if(FB_CLOSING)return;if(NET.mode!=='host'||!S||!S.room||!G)return;const ref=fbRef('rooms/'+S.room.code+'/game/timeLeft');if(ref){try{ref.set(timeLeft)}catch(e){}}}
 function hostSubmit(pid,cards){if(!G||G.phase!=='choose')return;if(!S.room.players.some(p=>p.id===pid))return;if(G.voting&&pid===czar().id)return;if(G.subs.some(s=>s.playerId===pid))return;const need=G.currentBlack[1];if(!Array.isArray(cards)||cards.length!==need)return;const hand=(G.hands[pid]||[]).slice();for(const c of cards){const i=hand.indexOf(c);if(i<0)return;hand.splice(i,1)}G.subs.push({playerId:pid,cards:cards.slice()});G.hands[pid]=hand;broadcast();checkAllSubmitted()}
 function handleGuestLeave(pid){if(!(S&&S.room&&S.room.players.some(p=>p.id===pid)))return;if(!S||!S.room)return;const r=S.room;const czarIdBefore=G?czar().id:null;const wasCzar=!!G&&czarIdBefore===pid;r.players=r.players.filter(p=>p.id!==pid);const pref=fbRef('rooms/'+r.code+'/players/'+pid);if(pref){try{pref.remove()}catch(e){}}if(!G){renderLobby();broadcast();return}ensureDecks();if(G.hands&&G.hands[pid]){G.whiteDiscard.push(...G.hands[pid]);delete G.hands[pid]}if(G.phase!=='result'){const leavingSub=G.subs.find(s=>s.playerId===pid);if(leavingSub&&Array.isArray(leavingSub.cards))G.whiteDiscard.push(...leavingSub.cards);G.subs=G.subs.filter(s=>s.playerId!==pid)}if(wasCzar&&G.voting&&(G.phase==='choose'||G.phase==='reveal'||G.phase==='judge')){resetRoundAfterCzarLeft();return}if(czarIdBefore&&czarIdBefore!==pid){const ni=r.players.findIndex(p=>p.id===czarIdBefore);if(ni>=0)G.czarIdx=ni}if(G.phase==='choose'){const rem=G.expectedIds?r.players.filter(p=>G.expectedIds.includes(p.id)):[];if(!rem.length){resetRoundAfterCzarLeft('Um jogador saiu — rodada reiniciada');return}}if((G.phase==='reveal'||G.phase==='judge')&&!G.subs.length){resetRoundAfterCzarLeft('Um jogador saiu — rodada reiniciada');return}if(G.phase==='reveal'&&G.revealed>=G.subs.length&&G.subs.length)finishRevealPhase();if(document.getElementById('screen-lobby').classList.contains('active'))renderLobby();broadcast();checkAllSubmitted()}
-function resetRoundAfterCzarLeft(msg){clearTimeout(revealTimer);clearInterval(timerInt);ensureDecks();G.subs.forEach(s=>{if(G.hands[s.playerId])G.hands[s.playerId].push(...s.cards)});discardCurrentBlack();G.subs=[];G.selected=[];G.revealed=0;G.winnerId=null;G.winnerName=null;G.phase='choose';if(G.czarIdx>=S.room.players.length)G.czarIdx=0;if(S.room.players.some(p=>!p.bot)){let gd=0;while(czar().bot&&gd<=S.room.players.length){G.czarIdx++;gd++}}G.voting=hasVoting();G.expectedIds=G.voting?S.room.players.filter(p=>p.id!==czar().id).map(p=>p.id):S.room.players.map(p=>p.id);G.currentBlack=drawBlack();refillHands();renderGame();startTimer();scheduleBots();if(G.voting&&isMyCzar())showWaiting();broadcast();toast(msg||'O Czar saiu — rodada reiniciada')}
+function resetRoundAfterCzarLeft(msg){clearTimeout(revealTimer);clearInterval(timerInt);ensureDecks();G.subs.forEach(s=>{if(G.hands[s.playerId])G.hands[s.playerId].push(...s.cards)});discardCurrentBlack();G.subs=[];G.selected=[];G.revealed=0;G.tookOver=false;G.winnerId=null;G.winnerName=null;G.phase='choose';if(G.czarIdx>=S.room.players.length)G.czarIdx=0;if(S.room.players.some(p=>!p.bot)){let gd=0;while(czar().bot&&gd<=S.room.players.length){G.czarIdx++;gd++}}G.voting=hasVoting();G.expectedIds=G.voting?S.room.players.filter(p=>p.id!==czar().id).map(p=>p.id):S.room.players.map(p=>p.id);G.currentBlack=drawBlack();refillHands();renderGame();startTimer();scheduleBots();if(G.voting&&isMyCzar())showWaiting();broadcast();toast(msg||'O Czar saiu — rodada reiniciada')}
 function joinOnline(code,name,err){const db=fbDb();const btn=document.getElementById('joinBtn');btn.disabled=true;btn.textContent='Conectando à sala…';function failJoin(msg){btn.disabled=false;btn.textContent='Entrar';err.style.display='block';err.textContent=msg}fbEnsureAuth().then(function(){joinOnlineAuthed(code,name,err,db,btn,failJoin)}).catch(function(){failJoin('Não consegui fazer o login anônimo no servidor do jogo. Verifique sua internet e tente de novo — sem login não dá pra entrar na sala.')})}
 function joinOnlineAuthed(code,name,err,db,btn,failJoin){const ref=db.ref('rooms/'+code);ref.child('meta').once('value').then(function(msnap){if(!msnap.exists()){failJoin('Sala não encontrada. Confira o código e peça pro anfitrião deixar a sala aberta.');return}const meta=msnap.val();if(meta.closed){failJoin('Sala encerrada. Peça pro anfitrião criar uma sala nova.');return}ref.child('players').once('value').then(function(psnap){const players=psnap.val()||{};const anyHuman=Object.keys(players).some(function(k){const p=players[k];return p&&!p.bot});if(!anyHuman){failJoin('Sala encerrada. Peça pro anfitrião criar uma sala nova.');return}const count=Object.keys(players).length;const maxp=(meta.rules&&meta.rules.maxp)||12;if(count>=maxp){failJoin('Sala cheia.');return}destroyNet();FB_CLOSING=false;NET.mode='guest';NET.code=code;const pid='p'+Date.now()+(++idSeq)+Math.floor(Math.random()*99999);NET.myPid=pid;NET.guestState={meta:null,players:null,game:null,myHand:null};const me={id:pid,name:name,score:0,color:COLORS[count%COLORS.length],bot:false,uid:FB_UID||'',ord:Date.now()};const pref=ref.child('players/'+pid);pref.set(me).then(function(){try{pref.onDisconnect().remove()}catch(e){}guestListen(ref,code);btn.disabled=false;btn.textContent='Entrar';toast('Você entrou na sala '+code)}).catch(function(){failJoin('Não consegui entrar na sala. Tente de novo.')})}).catch(function(){failJoin('Não consegui conectar ao servidor. Verifique sua internet e tente de novo.')})}).catch(function(){failJoin('Não consegui conectar ao servidor. Verifique sua internet e tente de novo.')})}
 function guestListen(ref,code){const gs=NET.guestState;fbListen(ref.child('meta'),'value',function(snap){if(NET.mode!=='guest')return;if(!snap.exists()){if(gs.meta)guestRoomClosed('A sala foi encerrada — a partida acabou.');return}const nm=snap.val();if(gs.meta&&nm&&nm.host&&gs.meta.host&&nm.host!==gs.meta.host)NET.prevHostPid=gs.meta.host;gs.meta=nm;if(gs.meta&&gs.meta.closed){guestRoomClosed('A sala foi encerrada — a partida acabou.');return}fbGuestApply()});fbListen(ref.child('players'),'value',function(snap){if(NET.mode!=='guest')return;gs.players=snap.val()||{};fbGuestApply()});fbListen(ref.child('game'),'value',function(snap){if(NET.mode!=='guest')return;gs.game=snap.val();fbGuestApply()});fbListen(ref.child('hands/'+NET.myPid),'value',function(snap){if(NET.mode!=='guest')return;gs.myHand=fbArr(snap.val());fbGuestApply()});if(!GUEST_WATCHDOG)GUEST_WATCHDOG=setInterval(guestWatchdog,2000)}
@@ -1228,7 +1300,7 @@ function becomeHost(){
   armHostPresence();startHostHeartbeat();
   clearInterval(timerInt);timerInt=null;clearTimeout(revealTimer);
   const players0=Object.keys(gs.players||{}).map(function(k){return gs.players[k]}).sort(function(a,b){return (a.ord||0)-(b.ord||0)});
-  const room={code:gs.meta.code||code,name:gs.meta.name,pass:'',rules:gs.meta.rules,players:players0,host:myPid,creator:myPid};
+  const room={code:gs.meta.code||code,name:gs.meta.name,pass:'',rules:gs.meta.rules,players:players0,host:myPid,creator:gs.meta.creator||myPid};
   S={room:room,myId:myPid};
   const iref=fbRef('roomIndex/'+code);if(iref){try{iref.update({hostUid:FB_UID||'',updatedAt:Date.now()})}catch(e){}}
   /* As mãos são lidas JOGADOR POR JOGADOR (hands/<pid>), nunca o nó
@@ -1247,16 +1319,34 @@ function becomeHost(){
     if(!g){G=null;hostListen(ref,code);NET.migrating=false;renderLobby();if(!document.getElementById('screen-lobby').classList.contains('active'))go('lobby');broadcast();toast('Você é o novo anfitrião — a sala continua');return}
     const prevSel=(G&&G._mine&&Array.isArray(G.selected))?G.selected.slice():[];
     const czarId=g.czarId||'';
+    /* O Czar da rodada NÃO muda na transferência: ele é localizado pelo
+       id gravado no estado da partida entre os jogadores que FICARAM
+       na sala. Só é dado como ausente se esse id não estiver entre
+       eles — e aí a rodada reinicia, como já acontece quando o Czar
+       sai. Se o id do estado vier vazio ou não bater, vale o Czar que
+       este aparelho já mostrava como convidado, se ele continua na
+       sala. Com o Czar presente, nunca cai pra "primeiro da lista". */
+    const guestCzarPid=(G&&G._mine&&typeof G.czarIdx==='number'&&players0[G.czarIdx])?players0[G.czarIdx].id:'';
     let czarIdx=room.players.findIndex(function(p){return p.id===czarId});
-    const czarGone=!!czarId&&czarIdx<0;
+    if(czarIdx<0&&guestCzarPid)czarIdx=room.players.findIndex(function(p){return p.id===guestCzarPid});
+    const czarGone=czarIdx<0&&!!(czarId||guestCzarPid);
     if(czarIdx<0)czarIdx=0;
     const subsSrc=(Array.isArray(g.hsubs)&&g.hsubs.length)?fbArr(g.hsubs):fbArr(g.subs);
-    G={black:deckFromIdxBlack(g.decks&&g.decks.b),blackDiscard:deckFromIdxBlack(g.decks&&g.decks.bd),white:deckFromIdxWhite(g.decks&&g.decks.w),whiteDiscard:deckFromIdxWhite(g.decks&&g.decks.wd),round:g.round||1,czarIdx:czarIdx,hands:{},subs:subsSrc.map(function(s){return{playerId:s.playerId,cards:fbArr(s.cards)}}),selected:[],phase:g.phase||'choose',voting:!!g.voting,currentBlack:[g.black?g.black.t:'',g.black?g.black.n:1],revealed:g.revealed||0,winnerId:g.winnerId||null,winnerName:g.winnerName||null,over:!!g.over,overWinner:null,sid:++gameSeq,rgen:1};
+    G={black:deckFromIdxBlack(g.decks&&g.decks.b),blackDiscard:deckFromIdxBlack(g.decks&&g.decks.bd),white:deckFromIdxWhite(g.decks&&g.decks.w),whiteDiscard:deckFromIdxWhite(g.decks&&g.decks.wd),round:g.round||1,czarIdx:czarIdx,hands:{},subs:subsSrc.map(function(s){return{playerId:s.playerId,cards:fbArr(s.cards)}}),selected:[],phase:g.phase||'choose',voting:!!g.voting,currentBlack:[g.black?g.black.t:'',g.black?g.black.n:1],revealed:g.revealed||0,winnerId:g.winnerId||null,winnerName:g.winnerName||null,over:!!g.over,overWinner:null,sid:++gameSeq,rgen:1,tookOver:true};
     room.players.forEach(function(p){G.hands[p.id]=fbArr(handsVal[p.id])});
     if(!handsVal[myPid]&&gs.myHand)G.hands[myPid]=fbArr(gs.myHand);
     if(G.over){const ow=room.players.find(function(p){return p.id===g.overWinnerId})||room.players.find(function(p){return p.name===g.overWinnerName});if(ow)G.overWinner=ow}
-    G.expectedIds=G.voting?room.players.filter(function(p){return p.id!==czarId}).map(function(p){return p.id}):room.players.map(function(p){return p.id});
+    /* Quem deve jogar nesta rodada é recalculado sobre quem FICOU na
+       sala e sobre o Czar resolvido acima — nada de esperar jogada de
+       quem já saiu, que era o que travava a revelação depois da
+       transferência. A regra de votação da rodada não muda. */
+    const czFinal=czar();
+    G.expectedIds=G.voting?room.players.filter(function(p){return p.id!==czFinal.id}).map(function(p){return p.id}):room.players.map(function(p){return p.id});
     if(G.phase==='choose'&&!G.subs.some(function(s){return s.playerId===myPid})){const myHand=G.hands[myPid]||[];G.selected=prevSel.filter(function(i){return i<myHand.length})}
+    /* Antes de qualquer broadcast do novo anfitrião: confere os
+       baralhos reconstruídos contra mãos, jogadas e descartes, pra
+       nenhuma carta duplicar ou ressuscitar na partida retomada. */
+    sanitizeTakeoverDecks();
     hostListen(ref,code);
     NET.migrating=false;
     NET.prevHostPid=null;
@@ -1289,13 +1379,27 @@ function becomeHost(){
    a ser do anfitrião (agora este aparelho). */
 function resumeHostGame(savedTimeLeft){
   if(!G||!S||!S.room)return;
+  /* Primeiro ato do novo anfitrião: reparar as mãos que voltaram
+     vazias ou ausentes da leitura do servidor, distribuindo 8 cartas
+     do baralho reconstruído — antes de qualquer broadcast, pra mão
+     vazia nenhuma ser gravada por cima da salva. */
+  repairTakeoverHands();
   const onEnd=document.getElementById('screen-end').classList.contains('active');
   if(G.over&&(onEnd||endShown)){endShown=true;renderFinal();if(!onEnd)go('end');broadcast();return}
   if(!document.getElementById('screen-game').classList.contains('active'))go('game');
   if(G.phase==='choose'){
     renderGame();
     if(G.subs.some(function(s){return s.playerId===S.myId})||(roundVoting()&&isMyCzar()))showWaiting();
-    if(!timerInt)startTimer(savedTimeLeft);
+    /* Recalcula a rodada a partir das jogadas já salvas (hsubs): se
+       todos os que deviam jogar já enviaram, a revelação dispara na
+       hora. Se o tempo já tinha esgotado quando o anfitrião caiu,
+       resolve sem congelar em 0s: com alguma jogada enviada, revela
+       as enviadas; sem nenhuma, reinicia a rodada. */
+    checkAllSubmitted();
+    if(G.phase==='choose'){
+      if(typeof savedTimeLeft==='number'&&savedTimeLeft<=0)resolveChooseTimeout();
+      else if(!timerInt)startTimer(savedTimeLeft);
+    }
     scheduleBots();broadcast();checkAllSubmitted();
   }else if(G.phase==='reveal'){
     renderGame();
