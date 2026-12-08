@@ -272,6 +272,7 @@ body.dyn-xlow h1{font-size:23px}
     <label class="field">Seu nome <input id="j_name" required maxlength="18" placeholder="Seu nome"></label>
     <label class="field">Código da sala <input id="j_code" required maxlength="6" inputmode="numeric" autocomplete="off" placeholder="123456" style="letter-spacing:.2em"></label>
     <div id="joinError" class="error"></div>
+    <div id="resumeBox" style="display:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px"><p id="resumeText" style="margin-bottom:8px"></p><button class="btn btn-primary" type="button" id="resumeBtn" onclick="resumeToRoom()">Voltar pra partida</button></div>
     <button class="btn btn-primary" type="submit" id="joinBtn">Entrar</button>
     <button class="link" type="button" onclick="fillDemo()">Usar sala demo — código 123456</button>
   </form>
@@ -352,9 +353,29 @@ body.dyn-xlow h1{font-size:23px}
 </div>
 <div class="toast" id="toast"></div>
 
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script>
+/* mqtt.js carregado de forma assíncrona (script dinâmico com onerror
+   e timeout, nada de escrita síncrona de script): tenta a unpkg, cai
+   pra jsDelivr. Se as duas fontes falharem, o jogo segue só pelo
+   segundo caminho de sinalização (Nostr) — caminhos independentes. */
+window.__mqttReady=(function(){
+  function loadOne(url,timeoutMs){
+    return new Promise(function(resolve,reject){
+      var done=false;
+      var s=document.createElement('script');
+      var t=setTimeout(function(){if(!done){done=true;try{s.remove()}catch(e){}reject(new Error('timeout'))}},timeoutMs);
+      s.src=url;s.async=true;
+      s.onload=function(){if(!done){done=true;clearTimeout(t);resolve()}};
+      s.onerror=function(){if(!done){done=true;clearTimeout(t);reject(new Error('load'))}};
+      document.head.appendChild(s);
+    });
+  }
+  return loadOne('https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js',9000)
+    .catch(function(){return loadOne('https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',9000)})
+    .then(function(){return (typeof mqtt!=='undefined')?mqtt:null})
+    .catch(function(){return null});
+})();
+</script>
 <script>
 const BLACK = [
 ["É uma pena que as crianças de hoje em dia estão mexendo com ___.",1],
@@ -841,65 +862,262 @@ const WHITE = [
 const COLORS=["#ffb800","#2ecc71","#ff6b9d","#4ecdc4","#a78bfa","#ffa07a","#87ceeb","#f5d76e","#ff9f43","#48dbfb","#1dd1a1","#f368e0"];
 const HAND_SIZE=8;
 let rooms={}, S=null, G=null, timerInt=null, timeLeft=0, revealTimer=null, gameSeq=0, endShown=false;
-let NET={mode:'local',myPid:null,code:'',listeners:[],guestState:null,electionFor:null,prevHostPid:null,migrating:false};
-/* Vigia do convidado: intervalo que re-checa a presença do anfitrião a
-   cada 2s enquanto este aparelho é convidado. É ele que garante a
-   eleição quando o anfitrião fecha a aba — mesmo se o evento de saída
-   se perder ou a primeira tentativa de eleição falhar, a próxima
-   checagem tenta de novo em poucos segundos. */
-let GUEST_WATCHDOG=null;
-/* Batimento do anfitrião (heartbeat): intervalo que, enquanto este
-   aparelho é o anfitrião da sala, renova meta.updatedAt e o updatedAt
-   do índice a cada poucos segundos — inclusive parado na fase de
-   escolha, sem nenhuma ação. É a prova de vida do anfitrião: se a aba
-   dele fechar e o onDisconnect não remover o nó de jogador, o
-   updatedAt congela e os convidados disparam a eleição pelo batimento
-   parado. */
-let HOST_HEARTBEAT=null;
-/* Flag de saída do anfitrião: quando este cliente está deixando a sala
-   sendo o anfitrião (transferindo o posto pra outro humano ou encerrando
-   a sala como último humano), ela é ativada ANTES de qualquer escrita de
-   saída e torna broadcast()/sendTick() no-ops na hora — assim nenhuma
-   escrita em trânsito (tick do cronômetro, bot agendado, callback tardio)
-   recria meta/game no servidor depois da remoção. Volta a false ao
-   criar/entrar numa sala nova. */
-let FB_CLOSING=false;
+let NET={mode:'local',myPid:null,code:'',sessionId:'',epoch:0,seq:0,listeners:[],peers:{},mqtt:[],seen:{},lastSeen:{},hostLastSeen:0,lastSnap:null,lastHand:[],succession:null,electionFor:null,electionAt:0,joinTimer:null,joinDeadline:0,pendingName:'',closed:false,reports:null,relayHint:false,pendingGame:{},hostDcOpen:false,nostrSockets:[],nostrUp:0,mqttUp:false,nostrKey:null,nostrKeys:{},nostrTimers:[]};
+let P2P_CLOSING=false;
 let idSeq=0;
-/* ===== Servidor da partida: Firebase Realtime Database =====
-   A sala vive no servidor (projeto cartas-do-caos-2026), em /rooms/CODIGO.
-   Sem conexão direta entre celulares: sem PeerJS, sem MQTT, sem tracker. */
-const FB_CONFIG={apiKey:'AIzaSyAaUfL52cLBFVjVGTr6zVK-T9KmSJ9TGS4',authDomain:'cartas-do-caos-2026.firebaseapp.com',databaseURL:'https://cartas-do-caos-2026-default-rtdb.firebaseio.com',projectId:'cartas-do-caos-2026',storageBucket:'cartas-do-caos-2026.firebasestorage.app',messagingSenderId:'533132325462',appId:'1:533132325462:web:d6cbcfc69c6aa2a94741f7'};
-let FB_DB=null;
-function fbDb(){if(FB_DB)return FB_DB;if(typeof firebase==='undefined')return null;try{if(!firebase.apps.length)firebase.initializeApp(FB_CONFIG);FB_DB=firebase.database()}catch(e){return null}return FB_DB}
-let FB_AUTH=null;
-let FB_UID=null;
-let FB_AUTH_PROMISE=null;
-function fbAuth(){if(FB_AUTH)return FB_AUTH;if(typeof firebase==='undefined'||typeof firebase.auth!=='function')return null;try{if(!firebase.apps.length)firebase.initializeApp(FB_CONFIG);FB_AUTH=firebase.auth()}catch(e){return null}return FB_AUTH}
-/* Login anônimo (Firebase Anonymous Auth): toda operação online — criar
-   sala, entrar em sala e a limpeza de salas — espera o signInAnonymously()
-   antes de tocar no banco. O uid fica em FB_UID: vai pra meta.hostUid na
-   criação da sala e pro nó players/<pid> de cada jogador humano; bots são
-   criados e escritos pelo anfitrião e levam o uid dele. Se o login falhar,
-   a operação é abortada com erro claro — nunca se cria/entrar em sala sem
-   login. O modo local (sala local com bots) não usa login nenhum. */
-function fbEnsureAuth(){if(FB_UID)return Promise.resolve(FB_UID);if(FB_AUTH_PROMISE)return FB_AUTH_PROMISE;const auth=fbAuth();if(!auth||typeof auth.signInAnonymously!=='function'){return Promise.reject(new Error('auth-unavailable'))}FB_AUTH_PROMISE=Promise.resolve().then(function(){return auth.signInAnonymously()}).then(function(cred){const u=(cred&&cred.user)||auth.currentUser;if(!u||!u.uid)throw new Error('auth-no-uid');FB_UID=u.uid;return FB_UID}).catch(function(e){FB_AUTH_PROMISE=null;throw e});return FB_AUTH_PROMISE}
-function fbRef(path){const db=fbDb();return db?db.ref(path):null}
-function fbArr(v){if(!v)return[];if(Array.isArray(v))return v.slice();return Object.keys(v).sort(function(a,b){return (parseInt(a,10)||0)-(parseInt(b,10)||0)}).map(function(k){return v[k]})}
-/* Baralhos persistidos em game.decks como índices das listas WHITE/BLACK
-   (mesma ordem em todos os aparelhos, porque o código é o mesmo): o
-   anfitrião grava cartas restantes e descartes a cada broadcast, e quem
-   assume como novo anfitrião reconstrói os baralhos sem repetir carta
-   já descartada. Brancas indexadas pelo texto; pretas por texto+escolhas. */
+/* ===== Transporte P2P — sem servidor próprio, sem conta, 100% grátis =====
+   A sala vive nos aparelhos dos jogadores (malha WebRTC).
+   SINALIZAÇÃO por DOIS protocolos independentes em paralelo:
+   (1) MQTT sobre dois brokers públicos wss; (2) Nostr sobre cinco
+   relays públicos wss (cliente mínimo próprio, eventos efêmeros
+   assinados com Schnorr BIP340 e conteúdo cifrado AES-GCM — relay
+   não lê SDP/ICE). Deduplicação por msgId entre os caminhos.
+   DADOS DO JOGO somente pelos RTCDataChannels (DTLS): broker e
+   relay nunca carregam estado da partida, mãos ou actions.
+   ICE: STUN públicos + TURN gratuito OpenRelay como resgate para
+   redes que bloqueiam a conexão direta (candidato relay aceito). */
+const APP_ID='cartas-do-caos-v2';
+const RTC_CFG={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'},{urls:'stun:openrelay.metered.ca:80'},{urls:'turn:openrelay.metered.ca:80',username:'openrelayproject',credential:'openrelayproject'},{urls:'turn:openrelay.metered.ca:443',username:'openrelayproject',credential:'openrelayproject'},{urls:'turns:openrelay.metered.ca:443?transport=tcp',username:'openrelayproject',credential:'openrelayproject'}],iceTransportPolicy:'all'};
+const MQTT_BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+/* ===== Caminho de sinalização 2 — NOSTR (protocolo independente do MQTT) =====
+   Cliente mínimo em script clássico sobre WebSocket puro, sem lib
+   externa: par de chaves secp256k1 EFÊMERO por sessão, eventos
+   efêmeros kind 21111 (faixa 20000+) assinados com Schnorr BIP340
+   (implementação compacta própria abaixo: SHA-256 puro + aritmética
+   de curva com BigInt). O tópico da sala é o SHA-256 de
+   appId+código(+sessionId) — código e sessionId nunca vão em claro
+   pros relays, só o hash na tag 't'. O conteúdo vai CIFRADO com
+   AES-GCM, chave derivada por PBKDF2 (SHA-256, 12000 voltas) do
+   código+sessionId: relay nenhum lê SDP/ICE. Se este caminho cair,
+   o MQTT sustenta a sinalização sozinho, e vice-versa. */
+const NOSTR_RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.nostr.band','wss://relay.snort.social','wss://relay.primal.net'];
+const NOSTR_KIND=21111;
+function utf8Enc(s){return new TextEncoder().encode(s)}
+function bytesToHex(b){let s='';for(let i=0;i<b.length;i++)s+=b[i].toString(16).padStart(2,'0');return s}
+function hexToBytes(h){const b=new Uint8Array(h.length/2);for(let i=0;i<b.length;i++)b[i]=parseInt(h.substr(i*2,2),16);return b}
+function b64Enc(b){let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));return btoa(s)}
+function b64Dec(s){const bin=atob(s);const b=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return b}
+/* SHA-256 puro (síncrono) — necessário pro id e pras hashes com tag do BIP340 */
+function sha256Bytes(data){
+  const K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  let h0=0x6a09e667,h1=0xbb67ae85,h2=0x3c6ef372,h3=0xa54ff53a,h4=0x510e527f,h5=0x9b05688c,h6=0x1f83d9ab,h7=0x5be0cd19;
+  const bitLen=data.length*8;
+  const rem=(data.length+1)%64;
+  const padLen=rem<=56?(56-rem):(120-rem);
+  const total=data.length+1+padLen+8;
+  const msg=new Uint8Array(total);
+  msg.set(data);msg[data.length]=0x80;
+  const dv=new DataView(msg.buffer);
+  dv.setUint32(total-4,bitLen>>>0);dv.setUint32(total-8,Math.floor(bitLen/4294967296));
+  const w=new Uint32Array(64);
+  const rotr=function(x,n){return (x>>>n)|(x<<(32-n))};
+  for(let off=0;off<total;off+=64){
+    for(let i=0;i<16;i++)w[i]=dv.getUint32(off+i*4);
+    for(let i=16;i<64;i++){const s0=rotr(w[i-15],7)^rotr(w[i-15],18)^(w[i-15]>>>3);const s1=rotr(w[i-2],17)^rotr(w[i-2],19)^(w[i-2]>>>10);w[i]=(w[i-16]+s0+w[i-7]+s1)|0}
+    let a=h0,b=h1,c=h2,d=h3,e=h4,f=h5,g=h6,h=h7;
+    for(let i=0;i<64;i++){
+      const S1=rotr(e,6)^rotr(e,11)^rotr(e,25);
+      const ch=(e&f)^(~e&g);
+      const t1=(h+S1+ch+K[i]+w[i])|0;
+      const S0=rotr(a,2)^rotr(a,13)^rotr(a,22);
+      const mj=(a&b)^(a&c)^(b&c);
+      const t2=(S0+mj)|0;
+      h=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0;
+    }
+    h0=(h0+a)|0;h1=(h1+b)|0;h2=(h2+c)|0;h3=(h3+d)|0;h4=(h4+e)|0;h5=(h5+f)|0;h6=(h6+g)|0;h7=(h7+h)|0;
+  }
+  const out=new Uint8Array(32);const odv=new DataView(out.buffer);
+  [h0,h1,h2,h3,h4,h5,h6,h7].forEach(function(v,i){odv.setUint32(i*4,v>>>0)});
+  return out;
+}
+function sha256HexStr(s){return bytesToHex(sha256Bytes(utf8Enc(s)))}
+/* secp256k1 + Schnorr BIP340 (BigInt) */
+const SEC_P=0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2fn;
+const SEC_N=0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+const SEC_G={x:0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n,y:0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n};
+function bpMod(a,m){a%=m;return a>=0n?a:a+m}
+function bpPow(a,e,m){let r=1n;a=bpMod(a,m);while(e>0n){if(e&1n)r=r*a%m;a=a*a%m;e>>=1n}return r}
+function bpInv(a,m){return bpPow(a,m-2n,m)}
+function ptAdd(P,Q){
+  if(!P)return Q;if(!Q)return P;
+  let l;
+  if(P.x===Q.x){
+    if(bpMod(P.y+Q.y,SEC_P)===0n)return null;
+    l=bpMod(3n*P.x*P.x*bpInv(2n*P.y,SEC_P),SEC_P);
+  }else{
+    l=bpMod((Q.y-P.y)*bpInv(Q.x-P.x,SEC_P),SEC_P);
+  }
+  const x=bpMod(l*l-P.x-Q.x,SEC_P);
+  const y=bpMod(l*(P.x-x)-P.y,SEC_P);
+  return{x:x,y:y};
+}
+function ptMul(k,P){let r=null,add=P;k=bpMod(k,SEC_N);while(k>0n){if(k&1n)r=ptAdd(r,add);add=ptAdd(add,add);k>>=1n}return r}
+function bytesToBig(b){let v=0n;for(let i=0;i<b.length;i++)v=(v<<8n)|BigInt(b[i]);return v}
+function bigToBytes(v){const b=new Uint8Array(32);for(let i=31;i>=0;i--){b[i]=Number(v&0xffn);v>>=8n}return b}
+function taggedHash(tag,msgB){
+  const th=sha256Bytes(utf8Enc(tag));
+  const buf=new Uint8Array(th.length*2+msgB.length);
+  buf.set(th,0);buf.set(th,th.length);buf.set(msgB,th.length*2);
+  return sha256Bytes(buf);
+}
+function schnorrSign(msg32,privBytes,auxBytes){
+  const d0=bytesToBig(privBytes);
+  if(d0===0n||d0>=SEC_N)throw new Error('chave inválida');
+  const P=ptMul(d0,SEC_G);
+  const d=(P.y%2n===0n)?d0:(SEC_N-d0);
+  const auxH=taggedHash('BIP0340/aux',auxBytes);
+  const tB=bigToBytes(d);
+  for(let i=0;i<32;i++)tB[i]^=auxH[i];
+  const nonceIn=new Uint8Array(96);nonceIn.set(tB,0);nonceIn.set(bigToBytes(P.x),32);nonceIn.set(msg32,64);
+  const k0=bpMod(bytesToBig(taggedHash('BIP0340/nonce',nonceIn)),SEC_N);
+  if(k0===0n)throw new Error('nonce zero');
+  const R=ptMul(k0,SEC_G);
+  const k=(R.y%2n===0n)?k0:(SEC_N-k0);
+  const chalIn=new Uint8Array(96);chalIn.set(bigToBytes(R.x),0);chalIn.set(bigToBytes(P.x),32);chalIn.set(msg32,64);
+  const e=bpMod(bytesToBig(taggedHash('BIP0340/challenge',chalIn)),SEC_N);
+  const sig=new Uint8Array(64);
+  sig.set(bigToBytes(R.x),0);
+  sig.set(bigToBytes(bpMod(k+e*d,SEC_N)),32);
+  return sig;
+}
+function nostrMakeKey(){
+  let priv=null,tries=0;
+  do{priv=crypto.getRandomValues(new Uint8Array(32));tries++}while((bytesToBig(priv)===0n||bytesToBig(priv)>=SEC_N)&&tries<10);
+  const P=ptMul(bytesToBig(priv),SEC_G);
+  return{priv:priv,pub:bytesToHex(bigToBytes(P.x))};
+}
+/* AES-GCM: chave via PBKDF2 do código+sessionId (ou termo de descoberta
+   antes da sessionId ser conhecida); descriptografia tenta as duas. */
+function nostrKeyFor(withSession){
+  const useSess=!!(withSession&&NET.sessionId);
+  const id=useSess?('s:'+NET.sessionId):'d';
+  if(NET.nostrKeys&&NET.nostrKeys[id])return NET.nostrKeys[id];
+  const pw=utf8Enc(APP_ID+':'+NET.code+':'+(useSess?NET.sessionId:'descoberta'));
+  const p=crypto.subtle.importKey('raw',pw,'PBKDF2',false,['deriveKey']).then(function(km){
+    return crypto.subtle.deriveKey({name:'PBKDF2',salt:utf8Enc('cc2-nostr-salt-v1'),iterations:12000,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  });
+  if(!NET.nostrKeys)NET.nostrKeys={};
+  NET.nostrKeys[id]=p;
+  return p;
+}
+function nostrEncryptText(plain){
+  return nostrKeyFor(true).then(function(key){
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    return crypto.subtle.encrypt({name:'AES-GCM',iv:iv},key,utf8Enc(plain)).then(function(ct){
+      const buf=new Uint8Array(12+ct.byteLength);
+      buf.set(iv,0);buf.set(new Uint8Array(ct),12);
+      return 'enc1:'+b64Enc(buf);
+    });
+  });
+}
+function nostrDecryptText(content){
+  let raw=null;
+  try{raw=b64Dec(content.slice(5))}catch(e){return Promise.resolve(null)}
+  const iv=raw.slice(0,12),ct=raw.slice(12);
+  const attempt=function(keyP){
+    return keyP.then(function(key){return crypto.subtle.decrypt({name:'AES-GCM',iv:iv},key,ct)}).then(function(pt){return new TextDecoder().decode(pt)}).catch(function(){return null});
+  };
+  return attempt(nostrKeyFor(true)).then(function(r){return r!==null?r:attempt(nostrKeyFor(false))});
+}
+function nostrTags(){
+  const disc=sha256HexStr(APP_ID+':'+NET.code);
+  const sess=sha256HexStr(APP_ID+':'+NET.code+':'+(NET.sessionId||''));
+  return disc===sess?[disc]:[disc,sess];
+}
+function nostrConnect(code){
+  if(!NET.nostrKey)NET.nostrKey=nostrMakeKey();
+  NET.nostrSockets=[];NET.nostrUp=0;
+  NOSTR_RELAYS.forEach(function(url){nostrOpenRelay(url,code,0)});
+}
+function nostrOpenRelay(url,code,attempt){
+  if(NET.code!==code||P2P_CLOSING)return;
+  let ws=null;
+  try{ws=new WebSocket(url)}catch(e){
+    const t0=setTimeout(function(){nostrOpenRelay(url,code,Math.min(attempt+1,6))},4000);
+    NET.nostrTimers.push(t0);return;
+  }
+  NET.nostrSockets.push(ws);
+  const subId='cc2'+randHex(6);
+  ws.onopen=function(){
+    NET.nostrUp=(NET.nostrSockets||[]).filter(function(w){return w.readyState===1}).length;
+    try{ws.send(JSON.stringify(['REQ',subId,{kinds:[NOSTR_KIND],'#t':nostrTags(),since:Math.floor(Date.now()/1000)-180}]))}catch(e){}
+    sendPresence();
+    if(NET.mode==='guest')sendHello();
+  };
+  ws.onmessage=function(ev){
+    let arr=null;
+    try{arr=JSON.parse(ev.data)}catch(e){return}
+    if(!arr||arr[0]!=='EVENT'||!arr[2]||typeof arr[2].content!=='string')return;
+    const content=arr[2].content;
+    if(content.indexOf('enc1:')!==0)return;
+    nostrDecryptText(content).then(function(plain){
+      if(!plain)return;
+      let msg=null;
+      try{msg=JSON.parse(plain)}catch(e){return}
+      onP2PMessage(msg,'nostr');
+    });
+  };
+  ws.onclose=function(){
+    NET.nostrUp=(NET.nostrSockets||[]).filter(function(w){return w.readyState===1}).length;
+    if(NET.code===code&&!P2P_CLOSING){
+      const t=setTimeout(function(){nostrOpenRelay(url,code,Math.min(attempt+1,6))},3000+attempt*2000);
+      NET.nostrTimers.push(t);
+    }
+  };
+  ws.onerror=function(){try{ws.close()}catch(e){}};
+}
+function nostrPublishSig(targetPid,msg){
+  if(!NET.nostrKey)NET.nostrKey=nostrMakeKey();
+  const sockets=(NET.nostrSockets||[]).filter(function(w){return w.readyState===1});
+  if(!sockets.length)return;
+  nostrEncryptText(JSON.stringify(msg)).then(function(content){
+    const tags=nostrTags().map(function(t){return['t',t]});
+    const created=Math.floor(Date.now()/1000);
+    const id=sha256HexStr(JSON.stringify([0,NET.nostrKey.pub,created,NOSTR_KIND,tags,content]));
+    let sigHex='';
+    try{
+      const aux=crypto.getRandomValues(new Uint8Array(32));
+      sigHex=bytesToHex(schnorrSign(hexToBytes(id),NET.nostrKey.priv,aux));
+    }catch(e){return}
+    const evt={id:id,pubkey:NET.nostrKey.pub,created_at:created,kind:NOSTR_KIND,tags:tags,content:content,sig:sigHex};
+    const frame=JSON.stringify(['EVENT',evt]);
+    const open=(NET.nostrSockets||[]).filter(function(w){return w.readyState===1});
+    open.forEach(function(ws){try{ws.send(frame)}catch(e){}});
+  }).catch(function(){});
+}
+function hash53(str,seed){let h1=0xdeadbeef^(seed||0),h2=0x41c6ce57^(seed||0);for(let i=0;i<str.length;i++){const ch=str.charCodeAt(i);h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677)}h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);return (h2>>>0).toString(16).padStart(8,'0')+(h1>>>0).toString(16).padStart(8,'0')}
+function tokenHash(tok){return hash53('th:'+(tok||''),7)}
+function randHex(n){let s='';const a='0123456789abcdef';for(let i=0;i<n;i++)s+=a[Math.floor(Math.random()*16)];return s}
+/* Identidade do dispositivo: pid estável + token secreto, guardados só
+   neste aparelho (localStorage). O token nunca sai daqui em texto puro:
+   pros outros jogadores vai só o hash dele. É ele que permite cair e
+   voltar pra mesma vaga com o mesmo placar, mão e papel na rodada. */
+function loadIdentity(){try{const raw=localStorage.getItem('cc2_identity');if(raw){const o=JSON.parse(raw);if(o&&o.pid&&o.token)return o}}catch(e){}const o={pid:'p'+randHex(10),token:randHex(24),name:''};saveIdentity(o);return o}
+function saveIdentity(o){try{localStorage.setItem('cc2_identity',JSON.stringify(o))}catch(e){}}
+let IDENTITY=null;
+function myPid(){if(!IDENTITY)IDENTITY=loadIdentity();return IDENTITY.pid}
+function myToken(){if(!IDENTITY)IDENTITY=loadIdentity();return IDENTITY.token}
+/* Registro local por sala: último snapshot público + a própria mão.
+   Serve pra voltar pra partida depois de cair ou recarregar a página.
+   Sozinho ele NÃO ressuscita sala encerrada: sem anfitrião online, a
+   reentrada é recusada. */
+function saveRoomRecord(snap,hand){if(!NET.code||!NET.myPid)return;try{const rec={code:NET.code,sessionId:NET.sessionId,pid:NET.myPid,token:myToken(),name:(IDENTITY&&IDENTITY.name)||'',epoch:NET.epoch,seq:NET.seq,snap:snap||NET.lastSnap||null,hand:hand||NET.lastHand||[],ts:Date.now()};localStorage.setItem('cc2_last_code',NET.code);localStorage.setItem('cc2_room_'+NET.code,JSON.stringify(rec))}catch(e){}}
+function loadRoomRecord(code){try{const raw=localStorage.getItem('cc2_room_'+code);if(!raw)return null;const o=JSON.parse(raw);return (o&&o.code===code)?o:null}catch(e){return null}}
+function clearRoomRecord(code){try{localStorage.removeItem('cc2_room_'+(code||NET.code))}catch(e){}}
+/* Baralhos no pacote de sucessão vão como índices das listas WHITE/BLACK
+   (mesma ordem em todos os aparelhos, porque o código é o mesmo). */
+function arrOf(v){if(!v)return[];if(Array.isArray(v))return v.slice();return Object.keys(v).sort(function(a,b){return (parseInt(a,10)||0)-(parseInt(b,10)||0)}).map(function(k){return v[k]})}
 const WHITE_IDX={};WHITE.forEach(function(t,i){if(WHITE_IDX[t]==null)WHITE_IDX[t]=i});
 const BLACK_IDX={};BLACK.forEach(function(b,i){const k=b[0]+'|'+b[1];if(BLACK_IDX[k]==null)BLACK_IDX[k]=i});
 function deckIdxWhite(arr){return (arr||[]).map(function(t){return WHITE_IDX[t]}).filter(function(i){return i!=null})}
 function deckIdxBlack(arr){return (arr||[]).map(function(b){return b?BLACK_IDX[b[0]+'|'+b[1]]:null}).filter(function(i){return i!=null})}
-function deckFromIdxWhite(arr){return fbArr(arr).map(function(i){return WHITE[i]}).filter(function(t){return typeof t==='string'})}
-function deckFromIdxBlack(arr){return fbArr(arr).map(function(i){return BLACK[i]}).filter(function(b){return !!b})}
+function deckFromIdxWhite(arr){return arrOf(arr).map(function(i){return WHITE[i]}).filter(function(t){return typeof t==='string'})}
+function deckFromIdxBlack(arr){return arrOf(arr).map(function(i){return BLACK[i]}).filter(function(b){return !!b})}
+
 const DEMO_CODE='123456';
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function amHost(){return !!S&&!!S.room&&S.myId===S.room.host}
-function fixHost(){if(!S||!S.room)return;const r=S.room;const creatorOk=r.creator&&r.players.some(p=>p.id===r.creator&&!p.bot);if(creatorOk){r.host=r.creator;return}const hostOk=r.players.some(p=>p.id===r.host&&!p.bot);if(!hostOk){const human=r.players.find(p=>!p.bot);r.host=human?human.id:'';if(r.host)r.creator=r.host}}
+function fixHost(){if(!S||!S.room)return;const r=S.room;const hostOk=r.players.some(p=>p.id===r.host&&!p.bot);if(!hostOk){const human=r.players.find(p=>!p.bot);if(human)r.host=human.id}}
 function ensureDecks(){if(!G)return;if(!Array.isArray(G.white))G.white=[];if(!Array.isArray(G.whiteDiscard))G.whiteDiscard=[];if(!Array.isArray(G.black))G.black=[];if(!Array.isArray(G.blackDiscard))G.blackDiscard=[]}
 function reshuffleWhiteDiscard(){ensureDecks();if(!G.whiteDiscard.length)return false;G.white=shuffle(G.whiteDiscard);G.whiteDiscard=[];return true}
 function drawWhiteCard(){ensureDecks();if(!G.white.length&&!reshuffleWhiteDiscard())return null;return G.white.pop()}
@@ -971,20 +1189,21 @@ function roundVoting(){return G?!!G.voting:hasVoting()}
 function eligibleSubs(){return G.subs.filter(s=>s.playerId!==czar().id)}
 function fillDemo(){document.getElementById('j_code').value=DEMO_CODE;if(!document.getElementById('j_name').value)document.getElementById('j_name').value='Convidado'}
 function defaults(points,reveal){return{points:(points===undefined||points===null?7:points),hand:HAND_SIZE,timer:60,maxp:12,reveal:reveal||'slow'}}
-function startLocalRoom(name,roomName,pass,points,reveal){destroyNet();FB_CLOSING=false;const code=genCode();const room={code,name:roomName,pass,rules:defaults(points,reveal),players:[{id:'me',name,score:0,color:COLORS[5]}],host:'me',creator:'me'};rooms[code]=room;ensureDemo();S={room,myId:'me'};endShown=false;renderLobby();go('lobby')}
+function startLocalRoom(name,roomName,pass,points,reveal){destroyNet();P2P_CLOSING=false;const code=genCode();const room={code,name:roomName,pass,rules:defaults(points,reveal),players:[{id:'me',name,score:0,color:COLORS[5]}],host:'me',creator:'me'};rooms[code]=room;ensureDemo();S={room,myId:'me'};endShown=false;renderLobby();go('lobby')}
 function createLocalRoom(){const name=document.getElementById('c_name').value.trim()||'Você';startLocalRoom(name,'Sala de '+name,'',segVal('points'),segStr('reveal'));toast('Sala local criada — só neste aparelho')}
-function createRoom(e){e.preventDefault();const name=document.getElementById('c_name').value.trim()||'Você';const roomName='Sala de '+name;const points=segVal('points'),reveal=segStr('reveal');const err=document.getElementById('createError');err.style.display='none';const btn=document.getElementById('createBtn');const db=fbDb();if(!db){err.style.display='block';err.textContent='Não consegui conectar ao servidor do jogo. Verifique sua internet e tente de novo.';return}btn.disabled=true;btn.textContent='Criando sala no servidor…';let tries=0;function failCreate(){btn.disabled=false;btn.textContent='Criar sala';err.style.display='block';err.textContent='Não consegui criar a sala no servidor. Verifique sua internet e tente de novo — ou use a sala local pra jogar só neste aparelho.'}function attemptCreate(){tries++;const code=genCode();const ref=db.ref('rooms/'+code);ref.child('meta').once('value').then(function(snap){if(snap.exists()&&tries<5){attemptCreate();return}destroyNet();FB_CLOSING=false;NET.mode='host';NET.code=code;NET.myPid='me';const room={code:code,name:roomName,pass:'',rules:defaults(points,reveal),players:[{id:'me',name:name,score:0,color:COLORS[5]}],host:'me',creator:'me'};rooms[code]=room;S={room:room,myId:'me'};endShown=false;const meta0=fbMeta();const iref=db.ref('roomIndex/'+code);ref.set({meta:meta0,players:fbPlayersObj()}).then(function(){armHostPresence();startHostHeartbeat();const doneCreate=function(){hostListen(ref,code);btn.disabled=false;btn.textContent='Criar sala';renderLobby();go('lobby');toast('Sala criada! Manda o link ou o código '+code+' pros amigos')};try{const ip=iref.set({hostUid:FB_UID||'',updatedAt:meta0.updatedAt,closed:false});if(ip&&ip.then)ip.then(doneCreate).catch(doneCreate);else doneCreate()}catch(e){doneCreate()}}).catch(failCreate)}).catch(failCreate)}fbEnsureAuth().then(function(){return fbCleanupStaleRooms(db)}).then(function(){attemptCreate()}).catch(function(){btn.disabled=false;btn.textContent='Criar sala';err.style.display='block';err.textContent='Não consegui fazer o login anônimo no servidor do jogo. Verifique sua internet e tente de novo — sem login a sala não é criada. Se preferir, use a sala local pra jogar só neste aparelho.'})}
-function joinRoom(e){e.preventDefault();ensureDemo();const code=document.getElementById('j_code').value.replace(/\D/g,'').slice(0,6);const name=document.getElementById('j_name').value.trim()||'Convidado';const err=document.getElementById('joinError');if(code===DEMO_CODE){const room=rooms[code];if(room.players.length>=room.rules.maxp){err.style.display='block';err.textContent='Sala cheia.';return}err.style.display='none';const me={id:'me'+Date.now()+(++idSeq)+Math.floor(Math.random()*99999),name,score:0,color:COLORS[4]};const claimHost=!room.host&&room.players.length===0;room.players.push(me);if(claimHost){room.host=me.id;room.creator=me.id}destroyNet();NET.mode='local';S={room,myId:me.id};renderLobby();go('lobby');return}if(code.length!==6){err.style.display='block';err.textContent='Digite o código de 6 dígitos da sala.';return}if(!fbDb()){err.style.display='block';err.textContent='Não consegui conectar ao servidor do jogo. Verifique sua internet e tente de novo em instantes.';return}err.style.display='none';joinOnline(code,name,err)}
-function renderLobby(){fixHost();const r=S.room;document.getElementById('lobbyTitle').textContent=r.name;document.getElementById('lobbyCode').textContent=r.code;const ll=document.getElementById('lobbyLink');if(ll)ll.textContent=NET.mode==='local'?'':joinLink();const ns=document.getElementById('netStatus');if(ns)ns.textContent=NET.mode==='host'?hostStatusText():NET.mode==='guest'?'Online — conectado à sala pelo servidor.':'Sala local — só neste aparelho (bots pra testar).';document.getElementById('playerCount').textContent=r.players.length;document.getElementById('lobbyPlayers').innerHTML=r.players.map(p=>`<div class="player"><span><span class="dot" style="background:${p.color}">${esc(p.name).slice(0,1).toUpperCase()}</span>${esc(p.name)}</span><span style="color:var(--muted);font-size:13px">${p.id===r.host?'Anfitrião':p.bot?'Bot':p.id===S.myId?'Você':''}</span></div>`).join('');const sb=document.getElementById('startBtn');sb.disabled=!amHost()||r.players.length<1;sb.textContent=amHost()?'Começar partida':'Aguardando o anfitrião começar';const ab=document.getElementById('addBotBtn');ab.disabled=r.players.length>=r.rules.maxp;ab.style.display=NET.mode==='guest'?'none':'';syncRevealSegs();applyDynamicLayout()}
+function createRoom(e){e.preventDefault();const name=document.getElementById('c_name').value.trim()||'Você';const roomName='Sala de '+name;const points=segVal('points'),reveal=segStr('reveal');const err=document.getElementById('createError');err.style.display='none';const btn=document.getElementById('createBtn');if(IDENTITY){IDENTITY.name=name;saveIdentity(IDENTITY)}btn.disabled=true;btn.textContent='Criando sala…';let tries=0;function attemptCreate(){tries++;const code=genCode();destroyNet();P2P_CLOSING=false;NET.mode='host';NET.code=code;NET.myPid=myPid();NET.sessionId='s'+randHex(10);NET.epoch=0;NET.seq=0;NET.closed=false;NET.joinedAt=Date.now();const room={code:code,name:roomName,pass:'',rules:defaults(points,reveal),players:[{id:NET.myPid,name:name,score:0,color:COLORS[5],th:tokenHash(myToken()),ord:1}],host:NET.myPid,creator:NET.myPid};rooms[code]=room;S={room:room,myId:NET.myPid};endShown=false;connectMesh(code);NET.probing=true;NET.probeConflict=false;setTimeout(function(){NET.probing=false;if(NET.probeConflict&&tries<5){attemptCreate();return}btn.disabled=false;btn.textContent='Criar sala';saveRoomRecord(null,[]);renderLobby();go('lobby');toast('Sala criada! Sua conexão hospeda a sala — manda o link ou o código '+code+' pros amigos')},3000)}attemptCreate()}
+function joinRoom(e){e.preventDefault();ensureDemo();const code=document.getElementById('j_code').value.replace(/\D/g,'').slice(0,6);const name=document.getElementById('j_name').value.trim()||'Convidado';const err=document.getElementById('joinError');if(code===DEMO_CODE){const room=rooms[code];if(room.players.length>=room.rules.maxp){err.style.display='block';err.textContent='Sala cheia.';return}err.style.display='none';const me={id:'me'+Date.now()+(++idSeq)+Math.floor(Math.random()*99999),name,score:0,color:COLORS[4]};const claimHost=!room.host&&room.players.length===0;room.players.push(me);if(claimHost){room.host=me.id;room.creator=me.id}destroyNet();NET.mode='local';S={room,myId:me.id};renderLobby();go('lobby');return}if(code.length!==6){err.style.display='block';err.textContent='Digite o código de 6 dígitos da sala.';return}err.style.display='none';const btn=document.getElementById('joinBtn');btn.disabled=true;btn.textContent='Procurando o anfitrião…';function failJoin(msg){btn.disabled=false;btn.textContent='Entrar';err.style.display='block';err.textContent=msg}joinOnline(code,name,err,btn,failJoin)}
+function resumeToRoom(){const code=document.getElementById('j_code').value.replace(/\D/g,'').slice(0,6);const rec=code?loadRoomRecord(code):null;const name=document.getElementById('j_name').value.trim()||(rec?rec.name:'')||'Convidado';if(code.length!==6)return;const err=document.getElementById('joinError');err.style.display='none';const btn=document.getElementById('joinBtn');btn.disabled=true;btn.textContent='Voltando pra partida…';function failJoin(msg){btn.disabled=false;btn.textContent='Entrar';err.style.display='block';err.textContent=msg}joinOnline(code,name,err,btn,failJoin)}
+function renderLobby(){fixHost();const r=S.room;document.getElementById('lobbyTitle').textContent=r.name;document.getElementById('lobbyCode').textContent=r.code;const ll=document.getElementById('lobbyLink');if(ll)ll.textContent=NET.mode==='local'?'':joinLink();const ns=document.getElementById('netStatus');if(ns)ns.textContent=NET.mode==='host'?hostStatusText():NET.mode==='guest'?guestStatusText():'Sala local — só neste aparelho (bots pra testar).';document.getElementById('playerCount').textContent=r.players.length;document.getElementById('lobbyPlayers').innerHTML=r.players.map(p=>`<div class="player"><span><span class="dot" style="background:${p.color}">${esc(p.name).slice(0,1).toUpperCase()}</span>${esc(p.name)}</span><span style="color:var(--muted);font-size:13px">${p.id===r.host?'Anfitrião':p.bot?'Bot':p.id===S.myId?'Você':''}${p.away?' · ausente':''}</span></div>`).join('');const sb=document.getElementById('startBtn');sb.disabled=!amHost()||r.players.length<1;sb.textContent=amHost()?'Começar partida':'Aguardando o anfitrião começar';const ab=document.getElementById('addBotBtn');ab.disabled=r.players.length>=r.rules.maxp;ab.style.display=NET.mode==='guest'?'none':'';syncRevealSegs();applyDynamicLayout()}
 function joinLink(){return 'https://blisscypher.github.io/cartas-do-caos/?sala='+(S?S.room.code:'')}
 function copyText(txt,okMsg){if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(()=>toast(okMsg)).catch(()=>toast(txt));else toast(txt)}
 function copyLink(){if(NET.mode==='local'){toast('Sala local não tem link online — crie uma sala online pra jogar com amigos');return}copyText(joinLink(),'Link da sala copiado')}
 function copyInvite(){if(NET.mode==='local'){toast('Sala local não tem convite online — crie uma sala online pra jogar com amigos');return}const r=S.room;copyText(`Cartas do Caos — entra na minha sala: ${joinLink()} (código: ${r.code})`,'Convite copiado')}
 const BOT_NAMES=["Zé Caos","Maria Bagunça","Tio do Zap","Dona Encrenca","Capitão Zueira","Ligeirinho","Seu Onofre","Tia Lurdes","Robô do Zap","Capitã Bagunça","Zé Ruela","Dona Zueira"];
-function addBot(){if(NET.mode==='guest'){toast('Só o anfitrião adiciona bots');return}const r=S.room;if(r.players.length>=r.rules.maxp){toast('Sala cheia');return}const used=r.players.map(p=>p.name);const name=BOT_NAMES.find(n=>!used.includes(n))||('Bot '+(r.players.length));const bot={id:'bot'+Date.now()+(++idSeq)+Math.floor(Math.random()*999),name,score:0,color:COLORS[r.players.length%COLORS.length],bot:true,uid:FB_UID||''};r.players.push(bot);fixHost();renderLobby();broadcast();toast(name+' entrou na sala')}
+function addBot(){if(NET.mode==='guest'){toast('Só o anfitrião adiciona bots');return}const r=S.room;if(r.players.length>=r.rules.maxp){toast('Sala cheia');return}const used=r.players.map(p=>p.name);const name=BOT_NAMES.find(n=>!used.includes(n))||('Bot '+(r.players.length));const bot={id:'bot'+Date.now()+(++idSeq)+Math.floor(Math.random()*999),name,score:0,color:COLORS[r.players.length%COLORS.length],bot:true,uid:''};r.players.push(bot);fixHost();renderLobby();broadcast();toast(name+' entrou na sala')}
 function czar(){return S.room.players[G.czarIdx%S.room.players.length]||S.room.players[0]}
 function isMyCzar(){return czar().id===S.myId}
-function startGame(){if(NET.mode==='guest'){toast('Só o anfitrião começa a partida');return}fixHost();if(!amHost()){toast('Só o anfitrião começa a partida');return}armHostOnDisconnect();startHostHeartbeat();endShown=false;const r=S.room;const seenIds=new Set();r.players=r.players.filter(p=>{if(seenIds.has(p.id))return false;seenIds.add(p.id);return true});if(!r.players.some(p=>p.id===S.myId))return;r.players.forEach(p=>p.score=0);clearInterval(timerInt);clearTimeout(revealTimer);let firstCzar=r.players.findIndex(p=>p.id!==S.myId&&!p.bot);if(firstCzar<0)firstCzar=r.players.findIndex(p=>!p.bot);r.rules.hand=HAND_SIZE;G={black:shuffle(BLACK),blackDiscard:[],white:shuffle(WHITE),whiteDiscard:[],round:1,czarIdx:firstCzar>=0?firstCzar:0,hands:{},subs:[],selected:[],phase:'choose',voting:false,currentBlack:null,sid:++gameSeq};r.players.forEach(p=>{G.hands[p.id]=G.white.splice(0,HAND_SIZE)});go('game');nextRound(true)}
+function startGame(){if(NET.mode==='guest'){toast('Só o anfitrião começa a partida');return}fixHost();if(!amHost()){toast('Só o anfitrião começa a partida');return}p2pHostAlive();endShown=false;const r=S.room;const seenIds=new Set();r.players=r.players.filter(p=>{if(seenIds.has(p.id))return false;seenIds.add(p.id);return true});if(!r.players.some(p=>p.id===S.myId))return;r.players.forEach(p=>p.score=0);clearInterval(timerInt);clearTimeout(revealTimer);let firstCzar=r.players.findIndex(p=>p.id!==S.myId&&!p.bot);if(firstCzar<0)firstCzar=r.players.findIndex(p=>!p.bot);r.rules.hand=HAND_SIZE;G={black:shuffle(BLACK),blackDiscard:[],white:shuffle(WHITE),whiteDiscard:[],round:1,czarIdx:firstCzar>=0?firstCzar:0,hands:{},subs:[],selected:[],phase:'choose',voting:false,currentBlack:null,sid:++gameSeq};r.players.forEach(p=>{G.hands[p.id]=G.white.splice(0,HAND_SIZE)});go('game');nextRound(true)}
 function drawBlack(){ensureDecks();if(!G.black.length){if(G.blackDiscard.length){G.black=shuffle(G.blackDiscard);G.blackDiscard=[]}else{G.black=shuffle(BLACK.filter(b=>!G.currentBlack||b[0]!==G.currentBlack[0]));if(!G.black.length)G.black=shuffle(BLACK)}if(G.currentBlack&&G.black.length>1&&G.black[G.black.length-1][0]===G.currentBlack[0]){const t=G.black[0];G.black[0]=G.black[G.black.length-1];G.black[G.black.length-1]=t}}return G.black.pop()}
 function syncNextControls(){const can=amHost();const b1=document.getElementById('nextBtn');if(b1)b1.style.display=can?'':'none';const b2=document.getElementById('nextBtn2');if(b2)b2.style.display=can?'':'none';const w=document.getElementById('nextWait');if(w)w.style.display=can?'none':'block'}
 function nextRound(first){if(NET.mode==='guest'){if(first!==true)toast('Só o anfitrião inicia a próxima rodada');return}if(first!==true){fixHost();if(!amHost()){toast('Só o anfitrião inicia a próxima rodada');return}}if(!G)return;if(first!==true){if(G.over){showEnd(G.overWinner);return}if(G.phase!=='result')return}clearTimeout(revealTimer);ensureDecks();S.room.rules.hand=HAND_SIZE;if(!first){G.round++;G.czarIdx++;if(S.room.players.some(p=>!p.bot)){let gd=0;while(czar().bot&&gd<=S.room.players.length){G.czarIdx++;gd++}}discardPlayedCards();discardCurrentBlack()}G.selected=[];G.subs=[];G.revealed=0;G.tookOver=false;G.winnerId=null;G.winnerName=null;G.phase='choose';G.currentBlack=drawBlack();refillHands();G.voting=hasVoting();G.expectedIds=G.voting?S.room.players.filter(p=>p.id!==czar().id).map(p=>p.id):S.room.players.map(p=>p.id);renderGame();startTimer();scheduleBots();if(G.voting&&isMyCzar())showWaiting();broadcast()}
@@ -1038,44 +1257,31 @@ function showEnd(w){endShown=true;document.getElementById('winnerTitle').textCon
 function restartSameRoom(){if(NET.mode==='guest'){sendAction({type:'restart'});toast('Aguardando o anfitrião reiniciar');return}S.room.players.forEach(p=>p.score=0);startGame()}
 function leaveRoom(){
   clearInterval(timerInt);timerInt=null;clearTimeout(revealTimer);gameSeq++;
-  const wasMode=NET.mode,code=NET.code,pid=NET.myPid;
-  if(wasMode==='host'&&code){
-    const ref=fbRef('rooms/'+code);const iref=fbRef('roomIndex/'+code);
-    const humansLeft=S&&S.room?S.room.players.filter(function(p){return !p.bot&&p.id!==S.myId}):[];
-    if(ref&&humansLeft.length){
-      /* Transferência de anfitrião: sorteia um humano entre os restantes,
-         grava meta.host/meta.hostUid dele e o hostUid do índice, remove só
-         o próprio nó de jogador e sai pra home. O novo anfitrião detecta
-         pelo listener de meta e assume na hora (listeners, broadcast,
-         cronômetro e revelação); a partida continua sem interrupção. */
-      FB_CLOSING=true;
-      const nh=humansLeft[Math.floor(Math.random()*humansLeft.length)];
-      try{ref.child('players/'+pid).onDisconnect().cancel()}catch(e){}
-      try{ref.child('meta').update({host:nh.id,hostUid:nh.uid||'',updatedAt:Date.now()})}catch(e){}
-      if(iref){try{iref.update({hostUid:nh.uid||'',updatedAt:Date.now()})}catch(e){}}
-      try{ref.child('players/'+pid).remove()}catch(e){}
+  const wasMode=NET.mode,code=NET.code;
+  if(wasMode==='host'&&code&&S&&S.room){
+    const humansLeft=S.room.players.filter(function(p){return !p.bot&&p.id!==S.myId});
+    if(humansLeft.length){
+      /* Saída explícita do anfitrião: entrega o pacote de sucessão e o
+         posto a um humano online; ele assume e a partida continua. */
+      P2P_CLOSING=true;
+      humansLeft.sort(function(a,b){return (a.ord||0)-(b.ord||0)});
+      const nh=humansLeft.find(function(p){return !p.away})||humansLeft[0];
+      hostSendSuccession();
+      p2pSend(nh.id,{kind:'abdicate',newHost:nh.id});
+      p2pSend(null,{kind:'claim-note',newHost:nh.id});
       toast(nh.name+' é o novo anfitrião — a partida continua sem você');
-    }else if(ref){
-      /* Último humano saindo pelo botão: marca a sala como fechada antes
-         de apagar (pra nenhuma escrita em trânsito recriá-la) e apaga
-         sala + índice. */
-      FB_CLOSING=true;
-      const doRemove=function(){const cancels=function(){try{ref.child('players/'+pid).onDisconnect().cancel()}catch(e){}};try{const rp=ref.remove();if(rp&&rp.then)rp.then(cancels).catch(function(){})}catch(e){}if(iref){try{const ip=iref.remove();if(ip&&ip.then)ip.catch(function(){})}catch(e){}}};
-      const marks=[];try{const cp=ref.child('meta').update({closed:true,updatedAt:Date.now()});if(cp&&cp.then)marks.push(cp)}catch(e){}
-      if(iref){try{const ip2=iref.update({closed:true});if(ip2&&ip2.then)marks.push(ip2)}catch(e){}}
-      if(marks.length)Promise.all(marks).then(doRemove).catch(doRemove);else doRemove();
+    }else{
+      P2P_CLOSING=true;
+      p2pSend(null,{kind:'closed'});
+      clearRoomRecord(code);
+      try{localStorage.removeItem('cc2_succ_'+code)}catch(e){}
       toast('Você era o último jogador humano — a sala foi encerrada');
     }
-  }else if(wasMode==='guest'&&code&&pid){
-    const aref=fbRef('rooms/'+code+'/actions');if(aref){try{aref.push({type:'leave',from:pid,ts:Date.now()})}catch(e){}}
-    const pref=fbRef('rooms/'+code+'/players/'+pid);
-    if(pref){try{pref.onDisconnect().cancel()}catch(e){}try{pref.remove()}catch(e){}}
-    /* Se era o último humano da sala (ex.: o anfitrião caiu e a eleição
-       ainda não concluiu), apaga sala e índice — sala sem nenhum humano
-       não continua existindo. Se a leitura não pegar a tempo, a limpeza
-       ao criar sala nova apaga a sala sem humanos. */
-    const allPref=fbRef('rooms/'+code+'/players');
-    if(allPref){try{allPref.once('value').then(function(snap){const ps=snap.val()||{};const humans=Object.keys(ps).some(function(k){const p=ps[k];return p&&!p.bot});if(!humans){const rref=fbRef('rooms/'+code);if(rref){try{rref.remove()}catch(e){}}const iref2=fbRef('roomIndex/'+code);if(iref2){try{iref2.remove()}catch(e){}}}}).catch(function(){})}catch(e){}}
+  }else if(wasMode==='guest'&&code){
+    p2pSend(NET.hostPid||null,{kind:'action',action:{type:'leave'}});
+    p2pSend(null,{kind:'leave'});
+    clearRoomRecord(code);
+    try{localStorage.removeItem('cc2_succ_'+code)}catch(e){}
   }
   destroyNet();
   if(wasMode==='local'&&S&&S.room){
@@ -1092,341 +1298,171 @@ function quitToHome(){leaveRoom();go('home')}
 function applyDynamicLayout(){try{var w=window.innerWidth||360,h=window.innerHeight||640,root=document.documentElement;var players=(typeof S!=='undefined'&&S&&S.room&&S.room.players)?S.room.players.length:1;var phase=(typeof G!=='undefined'&&G)?(G.phase||''):'';var sg=document.getElementById('screen-game');var inGame=!!(typeof G!=='undefined'&&G&&sg&&sg.classList.contains('active'));var expected=(typeof G!=='undefined'&&G&&G.expectedIds)?G.expectedIds.length:0;var n=(typeof G!=='undefined'&&G)?Math.max(G.subs?G.subs.length:0,phase==='choose'?expected:0):players;if(!n||n<1)n=players||1;var handCols;if(w>=1100)handCols=4;else if(w>=700)handCols=h<620?4:3;else handCols=h<640?4:2;var subCols;if(n<=2)subCols=Math.max(1,n);else if(w>=1100)subCols=n<=4?2:n<=6?3:4;else if(w>=700)subCols=n<=4?2:n<=9?3:4;else subCols=n<=4?2:n<=6?(h<720?3:2):3;var rows=Math.ceil(n/Math.max(1,subCols));var handRows=Math.ceil(8/handCols);var subFs=rows>=4?'11px':rows===3?'12px':'13.5px';if(w>=1100&&rows<=2)subFs='14px';var handFs=handRows>=4?'12px':handRows===3?'12.5px':'13.5px';if(h<640)handFs='11.5px';var blackMax='24dvh';if(inGame&&phase!=='choose')blackMax=n>=9?'15dvh':n>=7?'17dvh':n>=5?'19dvh':'22dvh';if(h<700)blackMax=(inGame&&phase!=='choose'&&n>=5)?'14dvh':'19dvh';if(h<560)blackMax='15dvh';var wrapMax='600px';if(w>=900)wrapMax=(inGame&&(players>=7||n>=7))?(w>=1280?'1120px':'980px'):'940px';else if(w>=700)wrapMax='680px';root.style.setProperty('--hand-cols',handCols);root.style.setProperty('--sub-cols',subCols);root.style.setProperty('--sub-fs',subFs);root.style.setProperty('--hand-fs',handFs);root.style.setProperty('--black-maxh',blackMax);root.style.setProperty('--wrap-max',wrapMax);root.style.setProperty('--grid-gap',rows>=4||handRows>=4?'5px':'7px');document.body.classList.toggle('dyn-many',players>=7||n>=7);document.body.classList.toggle('dyn-xmany',players>=10||n>=10);document.body.classList.toggle('dyn-low',h<740);document.body.classList.toggle('dyn-xlow',h<600);document.body.classList.toggle('dyn-wide',w>=900);if(sg){sg.dataset.players=players;sg.dataset.subs=n;sg.dataset.phase=phase}var sb=document.getElementById('scoreboard');if(sb){sb.classList.toggle('compact',players>=7);sb.classList.toggle('xcompact',players>=10)}}catch(e){}}
 function fitCards(){applyDynamicLayout();document.querySelectorAll('.wcard,.sub,.black').forEach(function(el){el.style.fontSize='';var size=parseFloat(getComputedStyle(el).fontSize);var floor=el.classList.contains('sub')?8.5:9;var guard=0;while((el.scrollHeight>el.clientHeight+1||el.scrollWidth>el.clientWidth+1)&&size>floor&&guard<22){size-=0.5;el.style.fontSize=size+'px';guard++}})}
 try{var __fitObs=new MutationObserver(function(){requestAnimationFrame(fitCards)});__fitObs.observe(document.getElementById('screen-game'),{childList:true,subtree:true,characterData:true});var __fitObs2=new MutationObserver(function(){requestAnimationFrame(applyDynamicLayout)});__fitObs2.observe(document.querySelector('.wrap'),{childList:true,subtree:true});window.addEventListener('resize',function(){requestAnimationFrame(fitCards)});window.addEventListener('orientationchange',function(){setTimeout(fitCards,60)})}catch(e){}
-/* ===== Multiplayer online — servidor Firebase Realtime Database =====
-   O anfitrião grava a sala em /rooms/CODIGO e roda as regras da partida;
-   o estado (jogadores, carta preta, jogadas, revelação, votos, placar, fase)
-   e a mão privada de cada jogador (/rooms/CODIGO/hands/<jogador>) ficam no
-   servidor e sincronizam em tempo real pra todos os aparelhos. Convidados
-   mandam suas ações pra /rooms/CODIGO/actions, que o anfitrião processa.
-   Ninguém lê a sala inteira: os listeners são separados por nó — meta,
-   players e game pra todos; actions só pro anfitrião; e hands/<meuPid>,
-   só a própria mão — pra que as regras do banco possam negar a leitura
-   das mãos dos outros. Antes de qualquer operação online, todo mundo faz
-   login anônimo (fbEnsureAuth) e o uid fica em meta.hostUid e em
-   players/<pid>.uid. Se o anfitrião sair (pelo botão ou fechando a
-   página), outro jogador humano aleatório assume o posto e a partida
-   continua: os baralhos (restantes e descartes) e as jogadas ficam
-   persistidos em game (decks/hsubs) e as mãos em hands, pro novo
-   anfitrião retomar do estado atual. A sala só é apagada quando o
-   último jogador humano sai dela. Bots nunca viram anfitrião. */
-function hostStatusText(){return 'Online — sala aberta no servidor: amigos entram pelo link ou com o código, cada um no seu celular.'}
-function refreshNetStatus(){if(NET.mode!=='host')return;const ns=document.getElementById('netStatus');if(ns&&S&&S.room)ns.textContent=hostStatusText()}
-function detachListeners(){(NET.listeners||[]).forEach(function(l){try{l.ref.off(l.ev,l.cb)}catch(e){}});NET.listeners=[]}
-function destroyNet(){if(GUEST_WATCHDOG){clearInterval(GUEST_WATCHDOG);GUEST_WATCHDOG=null}stopHostHeartbeat();detachListeners();NET={mode:'local',myPid:null,code:'',listeners:[],guestState:null,electionFor:null,prevHostPid:null,migrating:false}}
-function fbListen(ref,ev,cb){ref.on(ev,cb);NET.listeners.push({ref:ref,ev:ev,cb:cb})}
-/* Presença do anfitrião: registra no servidor a remoção do próprio nó
-   players/<pid> quando a conexão cair (onDisconnect). O registro vale
-   só pra conexão atual: se o socket cair e voltar sem a página fechar,
-   o registro antigo se perde — por isso ele é rearmado a cada
-   reconexão pelo padrão .info/connected, além de ser refeito na
-   criação da sala, no início da partida e quando um convidado assume
-   como anfitrião. */
-function armHostOnDisconnect(){if(FB_CLOSING||NET.mode!=='host'||!NET.code||!NET.myPid)return;const ref=fbRef('rooms/'+NET.code+'/players/'+NET.myPid);if(ref){try{ref.onDisconnect().remove()}catch(e){}}}
-function armHostPresence(){armHostOnDisconnect();if(NET.connArmed)return;const db=fbDb();if(!db)return;NET.connArmed=true;fbListen(db.ref('.info/connected'),'value',function(snap){if(snap&&snap.val()===true)armHostOnDisconnect()})}
-/* Batimento do anfitrião: a cada 4s renova meta.updatedAt e o
-   roomIndex/<CODIGO>.updatedAt enquanto este aparelho estiver na sala
-   como anfitrião — inclusive durante a fase de escolha sem nenhuma
-   ação. Usa update só do updatedAt, nunca reescreve o meta inteiro,
-   pra não atropelar uma transferência de anfitrião em andamento. */
-function startHostHeartbeat(){if(HOST_HEARTBEAT||NET.mode!=='host')return;HOST_HEARTBEAT=setInterval(function(){if(FB_CLOSING||NET.mode!=='host'||!S||!S.room||!NET.code)return;const ts=Date.now();const mref=fbRef('rooms/'+NET.code+'/meta');if(mref){try{mref.update({updatedAt:ts})}catch(e){}}fbTouchIndex(NET.code,ts)},4000)}
-function stopHostHeartbeat(){if(HOST_HEARTBEAT){clearInterval(HOST_HEARTBEAT);HOST_HEARTBEAT=null}}
-/* Índice público de salas (/roomIndex/CODIGO): criado pelo anfitrião junto
-   com a sala, com {hostUid, updatedAt, closed}. Não guarda nada privado —
-   só o uid do anfitrião, o horário da última atualização e se a sala já
-   encerrou. É ele que permite à limpeza achar as salas abandonadas sem
-   listar /rooms inteiro (o que as regras do banco não permitem mais, pra
-   ninguém ler as mãos alheias). O anfitrião renova o updatedAt do índice a
-   cada broadcast e pelo batimento (a cada poucos segundos), junto com o
-   meta.updatedAt; quem assume como novo
-   anfitrião grava o próprio uid no hostUid do índice; ao encerrar a sala
-   de vez (último humano saindo), o índice é marcado closed antes de ser
-   apagado junto com a sala. Se a conexão do anfitrião cair sem aviso, o
-   onDisconnect remove só o nó de jogador dele — a sala continua e os
-   convidados elegem o novo anfitrião. */
-/* Limpeza de salas abandonadas: ao criar uma sala, lê só o índice
-   (/roomIndex) e apaga sala + índice das salas fechadas (closed), das
-   paradas há mais de 24 horas sem atualização (updatedAt), das órfãs,
-   sem o anfitrião na lista de jogadores (resíduo de um encerramento que
-   não se completou) e das que ficaram sem nenhum jogador humano (só
-   bots ou vazias — todo mundo saiu sem apagar). Pra checar, lê apenas
-   rooms/CODIGO/meta e rooms/CODIGO/players da sala candidata — nunca a
-   sala inteira, nunca as mãos. Salas ativas renovam o updatedAt a cada
-   broadcast e pelo batimento do anfitrião e mantêm humanos na lista,
-   então nunca caem aqui. A limpeza roda antes da criação da nova sala e nunca apaga a
-   sala ao fim da partida — o 'Jogar de novo' reutiliza a mesma sala e
-   o mesmo código. */
-const STALE_ROOM_MS=24*60*60*1000;
-function fbCleanupStaleRooms(db){try{const cutoff=Date.now()-STALE_ROOM_MS;return db.ref('roomIndex').once('value').then(function(snap){const idx=snap.val()||{};const jobs=Object.keys(idx).map(function(code){const entry=idx[code]||{};const upd=entry.updatedAt;const stale=typeof upd==='number'&&isFinite(upd)&&upd<cutoff;const closed=!!entry.closed;const verdict=stale||closed?Promise.resolve(true):Promise.all([db.ref('rooms/'+code+'/meta').once('value'),db.ref('rooms/'+code+'/players').once('value')]).then(function(rs){const meta=rs[0].val();const players=rs[1].val()||{};return !meta||!meta.host||!players[meta.host]||!Object.keys(players).some(function(k){const p=players[k];return p&&!p.bot})}).catch(function(){return false});return verdict.then(function(bad){if(!bad)return null;return Promise.all([db.ref('rooms/'+code).remove().catch(function(){}),db.ref('roomIndex/'+code).remove().catch(function(){})])})});return Promise.all(jobs)}).catch(function(){})}catch(e){return Promise.resolve()}}
-function fbTouchIndex(code,ts){const iref=fbRef('roomIndex/'+code);if(!iref)return;try{iref.update({updatedAt:(typeof ts==='number'&&isFinite(ts)?ts:Date.now())})}catch(e){}}
-function fbMeta(){const r=S.room;return{code:r.code,name:r.name,rules:r.rules,host:r.host,creator:r.creator,hostUid:FB_UID||'',closed:false,updatedAt:Date.now()}}
-function fbPlayerObj(p,idx){return{id:p.id,name:p.name,score:p.score,color:p.color,bot:!!p.bot,uid:(p.uid||FB_UID||''),ord:(p.ord!=null?p.ord:(idx!=null?idx+1:99))}}
-function fbPlayersObj(){const o={};S.room.players.forEach(function(p,i){o[p.id]=fbPlayerObj(p,i)});return o}
-function fbPublishPlayers(ref){S.room.players.forEach(function(p,i){try{ref.child('players/'+p.id).set(fbPlayerObj(p,i))}catch(e){}})}
-/* Quem entra no meio da partida (ou reentra com um pid novo) recebe 8
-   cartas na hora, compradas do baralho — não fica de mão vazia
-   esperando a próxima rodada. A regra de votação e o conjunto de
-   jogadores esperados da rodada atual não mudam: ele joga a partir da
-   próxima rodada. */
-function hostListen(ref,code){fbListen(ref.child('players'),'child_added',function(snap){const p=snap.val();if(!p||!p.id||NET.mode!=='host'||!S||!S.room)return;if(S.room.players.some(function(x){return x.id===p.id}))return;if(S.room.players.length>=(S.room.rules.maxp||12)){try{ref.child('players/'+p.id).remove()}catch(e){}return}S.room.players.push({id:p.id,name:p.name||'Convidado',score:p.score||0,color:p.color||COLORS[S.room.players.length%COLORS.length],bot:!!p.bot,uid:p.uid||'',ord:p.ord});if(G){if(!G.hands[p.id])G.hands[p.id]=[];if(!G.hands[p.id].length&&!G.subs.some(function(s){return s.playerId===p.id})){while(G.hands[p.id].length<HAND_SIZE){const dc=drawWhiteCard();if(dc===null||dc===undefined)break;G.hands[p.id].push(dc)}}}if(document.getElementById('screen-lobby').classList.contains('active'))renderLobby();broadcast();toast((p.name||'Convidado')+' entrou na sala')});fbListen(ref.child('players'),'child_removed',function(snap){const p=snap.val();if(!p||!p.id||NET.mode!=='host'||!S||!S.room)return;if(p.id===S.myId)return;if(S.room.players.some(function(x){return x.id===p.id}))handleGuestLeave(p.id)});fbListen(ref.child('actions'),'child_added',function(snap){const a=snap.val();try{snap.ref.remove()}catch(e){}if(!a||NET.mode!=='host'||!S||!S.room)return;if(a.type==='submit')hostSubmit(a.from,a.cards);else if(a.type==='pick'){if(G&&G.phase==='judge'&&czar().id===a.from)pickWinner(a.target)}else if(a.type==='restart'){if(G&&G.over&&amHost()){S.room.players.forEach(function(p){p.score=0});startGame()}}else if(a.type==='leave'){handleGuestLeave(a.from)}})}
-function sendAction(msg){if(NET.mode!=='guest')return;const ref=fbRef('rooms/'+NET.code+'/actions');if(!ref)return;const a={type:msg.type,from:NET.myPid,ts:Date.now()};if(msg.cards)a.cards=msg.cards;if(msg.playerId)a.target=msg.playerId;try{ref.push(a)}catch(e){}}
-function broadcast(){if(FB_CLOSING)return;if(NET.mode!=='host'||!S||!S.room)return;const ref=fbRef('rooms/'+S.room.code);if(!ref)return;const meta=fbMeta();try{ref.child('meta').set(meta)}catch(e){}fbTouchIndex(S.room.code,meta.updatedAt);fbPublishPlayers(ref);if(!G||!G.currentBlack)return;const cz=S.room.players[G.czarIdx%S.room.players.length];const game={phase:G.phase,round:G.round,black:{t:G.currentBlack[0],n:G.currentBlack[1]},voting:!!G.voting,czarId:cz?cz.id:'',revealed:G.revealed||0,winnerId:G.winnerId||null,winnerName:G.winnerName||null,over:!!G.over,ended:!!endShown,overWinnerName:(G.overWinner&&G.overWinner.name)||null,timeLeft:timeLeft,subs:G.subs.map(function(s,i){if(G.phase==='choose')return{playerId:s.playerId,count:s.cards.length};if(G.phase==='reveal')return i<(G.revealed||0)?{playerId:s.playerId,cards:s.cards}:{playerId:s.playerId,cards:[]};return{playerId:s.playerId,cards:s.cards}}),decks:{w:deckIdxWhite(G.white),wd:deckIdxWhite(G.whiteDiscard),b:deckIdxBlack(G.black),bd:deckIdxBlack(G.blackDiscard)},hsubs:G.subs.map(function(s){return{playerId:s.playerId,cards:s.cards}}),overWinnerId:(G.overWinner&&G.overWinner.id)||null};try{ref.child('game').set(game)}catch(e){}const hands={};S.room.players.forEach(function(p){hands[p.id]=G.hands[p.id]||[]});try{ref.child('hands').set(hands)}catch(e){}}
-function sendTick(){if(FB_CLOSING)return;if(NET.mode!=='host'||!S||!S.room||!G)return;const ref=fbRef('rooms/'+S.room.code+'/game/timeLeft');if(ref){try{ref.set(timeLeft)}catch(e){}}}
-function hostSubmit(pid,cards){if(!G||G.phase!=='choose')return;if(!S.room.players.some(p=>p.id===pid))return;if(G.voting&&pid===czar().id)return;if(G.subs.some(s=>s.playerId===pid))return;const need=G.currentBlack[1];if(!Array.isArray(cards)||cards.length!==need)return;const hand=(G.hands[pid]||[]).slice();for(const c of cards){const i=hand.indexOf(c);if(i<0)return;hand.splice(i,1)}G.subs.push({playerId:pid,cards:cards.slice()});G.hands[pid]=hand;broadcast();checkAllSubmitted()}
-function handleGuestLeave(pid){if(!(S&&S.room&&S.room.players.some(p=>p.id===pid)))return;if(!S||!S.room)return;const r=S.room;const czarIdBefore=G?czar().id:null;const wasCzar=!!G&&czarIdBefore===pid;r.players=r.players.filter(p=>p.id!==pid);const pref=fbRef('rooms/'+r.code+'/players/'+pid);if(pref){try{pref.remove()}catch(e){}}if(!G){renderLobby();broadcast();return}ensureDecks();if(G.hands&&G.hands[pid]){G.whiteDiscard.push(...G.hands[pid]);delete G.hands[pid]}if(G.phase!=='result'){const leavingSub=G.subs.find(s=>s.playerId===pid);if(leavingSub&&Array.isArray(leavingSub.cards))G.whiteDiscard.push(...leavingSub.cards);G.subs=G.subs.filter(s=>s.playerId!==pid)}if(wasCzar&&G.voting&&(G.phase==='choose'||G.phase==='reveal'||G.phase==='judge')){resetRoundAfterCzarLeft();return}if(czarIdBefore&&czarIdBefore!==pid){const ni=r.players.findIndex(p=>p.id===czarIdBefore);if(ni>=0)G.czarIdx=ni}if(G.phase==='choose'){const rem=G.expectedIds?r.players.filter(p=>G.expectedIds.includes(p.id)):[];if(!rem.length){resetRoundAfterCzarLeft('Um jogador saiu — rodada reiniciada');return}}if((G.phase==='reveal'||G.phase==='judge')&&!G.subs.length){resetRoundAfterCzarLeft('Um jogador saiu — rodada reiniciada');return}if(G.phase==='reveal'&&G.revealed>=G.subs.length&&G.subs.length)finishRevealPhase();if(document.getElementById('screen-lobby').classList.contains('active'))renderLobby();broadcast();checkAllSubmitted()}
-function resetRoundAfterCzarLeft(msg){clearTimeout(revealTimer);clearInterval(timerInt);ensureDecks();G.subs.forEach(s=>{if(G.hands[s.playerId])G.hands[s.playerId].push(...s.cards)});discardCurrentBlack();G.subs=[];G.selected=[];G.revealed=0;G.tookOver=false;G.winnerId=null;G.winnerName=null;G.phase='choose';if(G.czarIdx>=S.room.players.length)G.czarIdx=0;if(S.room.players.some(p=>!p.bot)){let gd=0;while(czar().bot&&gd<=S.room.players.length){G.czarIdx++;gd++}}G.voting=hasVoting();G.expectedIds=G.voting?S.room.players.filter(p=>p.id!==czar().id).map(p=>p.id):S.room.players.map(p=>p.id);G.currentBlack=drawBlack();refillHands();renderGame();startTimer();scheduleBots();if(G.voting&&isMyCzar())showWaiting();broadcast();toast(msg||'O Czar saiu — rodada reiniciada')}
-function joinOnline(code,name,err){const db=fbDb();const btn=document.getElementById('joinBtn');btn.disabled=true;btn.textContent='Conectando à sala…';function failJoin(msg){btn.disabled=false;btn.textContent='Entrar';err.style.display='block';err.textContent=msg}fbEnsureAuth().then(function(){joinOnlineAuthed(code,name,err,db,btn,failJoin)}).catch(function(){failJoin('Não consegui fazer o login anônimo no servidor do jogo. Verifique sua internet e tente de novo — sem login não dá pra entrar na sala.')})}
-function joinOnlineAuthed(code,name,err,db,btn,failJoin){const ref=db.ref('rooms/'+code);ref.child('meta').once('value').then(function(msnap){if(!msnap.exists()){failJoin('Sala não encontrada. Confira o código e peça pro anfitrião deixar a sala aberta.');return}const meta=msnap.val();if(meta.closed){failJoin('Sala encerrada. Peça pro anfitrião criar uma sala nova.');return}ref.child('players').once('value').then(function(psnap){const players=psnap.val()||{};const anyHuman=Object.keys(players).some(function(k){const p=players[k];return p&&!p.bot});if(!anyHuman){failJoin('Sala encerrada. Peça pro anfitrião criar uma sala nova.');return}const count=Object.keys(players).length;const maxp=(meta.rules&&meta.rules.maxp)||12;if(count>=maxp){failJoin('Sala cheia.');return}destroyNet();FB_CLOSING=false;NET.mode='guest';NET.code=code;const pid='p'+Date.now()+(++idSeq)+Math.floor(Math.random()*99999);NET.myPid=pid;NET.guestState={meta:null,players:null,game:null,myHand:null};const me={id:pid,name:name,score:0,color:COLORS[count%COLORS.length],bot:false,uid:FB_UID||'',ord:Date.now()};const pref=ref.child('players/'+pid);pref.set(me).then(function(){try{pref.onDisconnect().remove()}catch(e){}guestListen(ref,code);btn.disabled=false;btn.textContent='Entrar';toast('Você entrou na sala '+code)}).catch(function(){failJoin('Não consegui entrar na sala. Tente de novo.')})}).catch(function(){failJoin('Não consegui conectar ao servidor. Verifique sua internet e tente de novo.')})}).catch(function(){failJoin('Não consegui conectar ao servidor. Verifique sua internet e tente de novo.')})}
-function guestListen(ref,code){const gs=NET.guestState;fbListen(ref.child('meta'),'value',function(snap){if(NET.mode!=='guest')return;if(!snap.exists()){if(gs.meta)guestRoomClosed('A sala foi encerrada — a partida acabou.');return}const nm=snap.val();if(gs.meta&&nm&&nm.host&&gs.meta.host&&nm.host!==gs.meta.host)NET.prevHostPid=gs.meta.host;gs.meta=nm;if(gs.meta&&gs.meta.closed){guestRoomClosed('A sala foi encerrada — a partida acabou.');return}fbGuestApply()});fbListen(ref.child('players'),'value',function(snap){if(NET.mode!=='guest')return;gs.players=snap.val()||{};fbGuestApply()});fbListen(ref.child('game'),'value',function(snap){if(NET.mode!=='guest')return;gs.game=snap.val();fbGuestApply()});fbListen(ref.child('hands/'+NET.myPid),'value',function(snap){if(NET.mode!=='guest')return;gs.myHand=fbArr(snap.val());fbGuestApply()});if(!GUEST_WATCHDOG)GUEST_WATCHDOG=setInterval(guestWatchdog,2000)}
-function fbGuestApply(){const gs=NET.guestState;if(!gs||!gs.meta||NET.mode!=='guest')return;if(!S)S={room:null,myId:NET.myPid};const players=Object.keys(gs.players||{}).map(function(k){return gs.players[k]}).sort(function(a,b){return (a.ord||0)-(b.ord||0)});if(!players.some(function(p){return p.id===NET.myPid}))return;if(gs.meta.host===NET.myPid){becomeHost();return}if(hostGoneOrStale(gs,players)){scheduleElection(NET.code,gs.meta.host||'');return}const room={code:gs.meta.code,name:gs.meta.name,pass:'',rules:gs.meta.rules,players:players,host:gs.meta.host,creator:gs.meta.creator};if(!gs.game){applySnap({room:room,screen:'lobby',timeLeft:null});return}const g=gs.game;const subs=fbArr(g.subs).map(function(s){if(g.phase==='choose')return{playerId:s.playerId,count:(s.count!=null?s.count:fbArr(s.cards).length)};return{playerId:s.playerId,cards:fbArr(s.cards)}});applySnap({room:room,screen:g.ended?'end':'game',timeLeft:(g.timeLeft!=null?g.timeLeft:null),end:{winnerName:g.overWinnerName||'',points:room.rules.points},game:{phase:g.phase,round:g.round,black:[g.black?g.black.t:'',g.black?g.black.n:1],voting:!!g.voting,czarId:g.czarId,myHand:gs.myHand||[],submittedMe:subs.some(function(s){return s.playerId===NET.myPid}),revealed:g.revealed||0,winnerId:g.winnerId||null,winnerName:g.winnerName||null,over:!!g.over,subs:subs}})}
-function guestRoomClosed(msg){destroyNet();clearInterval(timerInt);clearTimeout(revealTimer);G=null;S=null;endShown=false;toast(msg);go('home')}
-/* O anfitrião é dado como morto quando o pid dele some da lista de
-   jogadores (o onDisconnect removeu o nó dele) OU quando o batimento
-   dele para: meta.updatedAt parado há mais de 12 segundos significa
-   aba fechada ou conexão morta sem o onDisconnect ter disparado. Foi
-   esse segundo caso que travou a transferência ao vivo: o nó do
-   anfitrião continuava presente em players e o updatedAt congelado no
-   último broadcast, então a eleição por ausência nunca disparava. As
-   regras do banco aceitam a troca de anfitrião também pelo batimento
-   parado (mais de 15s), desde que o novo anfitrião seja um humano
-   presente na sala — se uma tentativa cair na janela entre 12s e 15s
-   e for recusada, o vigia tenta de novo em poucos segundos. */
-function hostGoneOrStale(gs,players){
-  if(!gs||!gs.meta)return false;
-  if(!gs.meta.host)return true;
-  if(!players.some(function(p){return p.id===gs.meta.host}))return true;
-  const u=gs.meta.updatedAt;
-  return typeof u==='number'&&isFinite(u)&&(Date.now()-u>12000);
+/* ===== Multiplayer online — malha P2P hospedada pelo anfitrião =====
+   O anfitrião é a autoridade da partida: valida toda ação, roda as
+   regras e transmite o estado. Convidados só mandam ações. Se o
+   anfitrião cair, os jogadores online elegem o próximo da fila (todos
+   calculam o mesmo eleito) e a partida continua do último estado. */
+function hostStatusText(){return 'Online — você é o anfitrião: sua conexão hospeda a sala. Se você cair, outro jogador assume automaticamente.'}
+function guestStatusText(){if(!NET.hostDcOpen)return 'Conectando ao anfitrião pelo canal direto… (os dados do jogo só trafegam aparelho a aparelho, nunca pelos servidores de sinalização)';return 'Online — canal direto aberto com o anfitrião'+(NET.relayHint?' (via retransmissor TURN — sua rede bloqueou a conexão direta, mas o jogo segue normal).':'. Se o anfitrião cair, outro jogador assume automaticamente.')}
+function refreshNetStatus(){const ns=document.getElementById('netStatus');if(!ns||!S||!S.room)return;if(NET.mode==='host')ns.textContent=hostStatusText();else if(NET.mode==='guest')ns.textContent=guestStatusText()}
+function p2pHostAlive(){/* presença do anfitrião é mantida pelo intervalo de presença da malha */}
+function destroyNet(){if(NET.presenceTimer){clearInterval(NET.presenceTimer);NET.presenceTimer=null}if(NET.watchTimer){clearInterval(NET.watchTimer);NET.watchTimer=null}if(NET.joinTimer){clearInterval(NET.joinTimer);NET.joinTimer=null}(NET.nostrTimers||[]).forEach(function(t){clearTimeout(t)});(NET.nostrSockets||[]).forEach(function(ws){try{ws.onclose=null;ws.close()}catch(e){}});Object.keys(NET.peers||{}).forEach(function(pid){const p=NET.peers[pid];try{if(p.dc)p.dc.close()}catch(e){}try{if(p.pc)p.pc.close()}catch(e){}});(NET.mqtt||[]).forEach(function(c){try{c.end(true)}catch(e){}});NET={mode:'local',myPid:null,code:'',sessionId:'',epoch:0,seq:0,listeners:[],peers:{},mqtt:[],seen:{},lastSeen:{},hostLastSeen:0,lastSnap:null,lastHand:[],succession:null,electionFor:null,electionAt:0,joinTimer:null,joinDeadline:0,pendingName:'',closed:false,reports:null,relayHint:false,pendingGame:{},hostDcOpen:false,nostrSockets:[],nostrUp:0,mqttUp:false,nostrKey:null,nostrKeys:{},nostrTimers:[]}}
+function topicAll(){return APP_ID+'/'+NET.code+'/all'}
+function topicTo(pid){return APP_ID+'/'+NET.code+'/to/'+pid}
+function topicSig(pid){return APP_ID+'/'+NET.code+'/sig/'+pid}
+function mqttPublish(topic,obj){const s=JSON.stringify(obj);(NET.mqtt||[]).forEach(function(c){try{if(c.connected)c.publish(topic,s)}catch(e){}})}
+/* ===== Separação rígida de canais (correção de transporte) =====
+   SINALIZAÇÃO (presença, hello de descoberta, SDP, ICE) viaja pelos
+   DOIS caminhos públicos independentes em paralelo: MQTT (2 brokers
+   wss) e Nostr (5 relays wss, protocolo diferente). Deduplicação por
+   msgId entre os caminhos: a mesma oferta/hello chegando duas vezes
+   é processada uma vez só.
+   DADOS DO JOGO (snapshots, mãos, actions, sucessão, ticks, relatórios
+   de mão) viajam SOMENTE pelos RTCDataChannels da malha (DTLS) —
+   nunca por broker nem relay. Sem canal WebRTC aberto com o destino,
+   a mensagem fica em fila e é reenviada quando o canal abre; o
+   convidado sem canal com o anfitrião fica em estado "conectando"
+   e recebe erro claro no fim do prazo, sem jogar por cima do broker.
+   'reject'/'closed' são controle puro (só texto, sem estado de jogo):
+   vão pelo canal direto se ele existir, senão pela sinalização, pra
+   alcançarem quem ainda nem abriu canal. */
+const SIG_KINDS={presence:1,hello:1,sig:1};
+const GAME_KINDS={snap:1,action:1,succession:1,tick:1,handreq:1,handreport:1,leave:1,claim:1,'claim-note':1,abdicate:1};
+const CONTROL_KINDS={reject:1,closed:1};
+function sigSend(targetPid,msg){
+  if(!msg.msgId)msg.msgId='m'+Date.now().toString(36)+randHex(6);
+  if(!msg.from)msg.from=NET.myPid;
+  /* MQTT: presença/hello no tópico geral; SDP/ICE no tópico do destino */
+  if(targetPid)mqttPublish(topicSig(targetPid),msg);else mqttPublish(topicAll(),msg);
+  /* Nostr em paralelo: mesmo msgId (dedup na recepção) */
+  try{nostrPublishSig(targetPid,msg)}catch(e){}
 }
-/* Eleição de novo anfitrião: quando o anfitrião é dado como morto —
-   o pid de meta.host sumiu da lista de jogadores (ele fechou a
-   aba/desconectou e o onDisconnect removeu só o nó dele) ou o
-   batimento dele parou (updatedAt congelado) —, cada convidado agenda
-   uma tentativa com atraso aleatório curto. Quem tenta relê jogadores
-   e meta, confirma a morte (ausência ou batimento parado), sorteia um
-   humano entre os restantes (bots nunca entram no sorteio, e o
-   anfitrião morto fica fora) e grava via transação em meta — a
-   transação só grava se o host antigo continuar sendo o anfitrião,
-   então a eleição acontece uma única vez: o primeiro a comitar vence
-   e os demais abortam. O vencedor é detectado por todos no listener
-   de meta e assume em becomeHost(), que remove o nó do anfitrião
-   antigo (se ele ainda estiver lá), processa as actions pendentes
-   pelos listeners de anfitrião e continua a partida; o índice tem o
-   hostUid atualizado. */
-function scheduleElection(code,oldHostPid){
-  if(NET.mode!=='guest'||!code)return;
-  const key=code+'|'+(oldHostPid||'');
-  if(NET.electionFor===key)return;
-  NET.electionFor=key;
-  NET.electionAt=Date.now();
-  const delay=400+Math.floor(Math.random()*1200);
-  setTimeout(function(){runElection(code,oldHostPid||'')},delay);
+function dcSendTo(pid,msg){
+  const p=NET.peers[pid];
+  if(p&&p.dc&&p.dcOpen){try{p.dc.send(JSON.stringify(msg));return true}catch(e){}}
+  return false;
 }
-/* Vigia do convidado (a cada 2s): se o anfitrião morreu — sumiu da
-   lista de jogadores (aba fechada, conexão caída, onDisconnect dele
-   removeu só o nó de jogador) ou o batimento dele parou (updatedAt
-   congelado há mais de 12s, o caso em que o onDisconnect não
-   disparou) — garante que uma eleição esteja em andamento: se a
-   anterior travou ou falhou, agenda outra. Se a eleição já me escolheu
-   e o becomeHost ainda não rodou, roda agora. Sem isso, uma única
-   tentativa perdida deixava a partida congelada pra sempre, porque
-   nenhum evento novo chega ao convidado depois que o anfitrião sai. */
-function guestWatchdog(){
-  if(NET.mode!=='guest')return;
-  const gs=NET.guestState;if(!gs||!gs.meta)return;
-  const players=Object.keys(gs.players||{}).map(function(k){return gs.players[k]});
-  if(!players.some(function(p){return p.id===NET.myPid}))return;
-  if(gs.meta.host===NET.myPid){becomeHost();return}
-  if(hostGoneOrStale(gs,players)){
-    if(NET.electionFor&&Date.now()-(NET.electionAt||0)>7000)NET.electionFor=null;
-    scheduleElection(NET.code,gs.meta.host||'');
+function gameSend(targetPid,msg){
+  if(targetPid){
+    if(dcSendTo(targetPid,msg))return true;
+    if(!NET.pendingGame[targetPid])NET.pendingGame[targetPid]=[];
+    if(NET.pendingGame[targetPid].length<60)NET.pendingGame[targetPid].push(msg);
+    ensurePeerConn(targetPid);
+    return false;
   }
-}
-function runElection(code,oldHostPid){
-  if(NET.mode!=='guest'||NET.code!==code)return;
-  const pref=fbRef('rooms/'+code+'/players');if(!pref){NET.electionFor=null;return}
-  const mref=fbRef('rooms/'+code+'/meta');if(!mref){NET.electionFor=null;return}
-  Promise.all([pref.once('value'),mref.once('value')]).then(function(rs){
-    if(NET.mode!=='guest'||NET.code!==code)return;
-    const players=rs[0].val()||{};
-    const meta=rs[1].val();
-    if(!meta||meta.closed){NET.electionFor=null;return}
-    if((meta.host||'')!==oldHostPid){NET.electionFor=null;return}
-    /* Confirma a morte do anfitrião na leitura fresca: ou o nó dele
-       sumiu de players, ou o batimento parou (updatedAt há mais de
-       12s). Se ele estiver presente e com o batimento vivo, era só um
-       soluço de rede — aborta sem trocar o anfitrião. */
-    const absent=!oldHostPid||!players[oldHostPid];
-    const stale=typeof meta.updatedAt==='number'&&isFinite(meta.updatedAt)&&(Date.now()-meta.updatedAt>12000);
-    if(!absent&&!stale){NET.electionFor=null;return}
-    const humans=Object.keys(players).map(function(k){return players[k]}).filter(function(p){return p&&p.id&&!p.bot&&p.id!==oldHostPid});
-    if(!humans.length){NET.electionFor=null;return}
-    const pick=humans[Math.floor(Math.random()*humans.length)];
-    try{mref.transaction(function(meta){
-      if(!meta)return undefined;
-      if(meta.closed)return undefined;
-      if((meta.host||'')!==oldHostPid)return undefined;
-      meta.host=pick.id;meta.hostUid=pick.uid||'';meta.updatedAt=Date.now();
-      return meta;
-    },function(err,committed){
-      NET.electionFor=null;
-      if(!err&&committed){const iref=fbRef('roomIndex/'+code);if(iref){try{iref.update({hostUid:pick.uid||'',updatedAt:Date.now()})}catch(e){}}}
-    })}catch(e){NET.electionFor=null}
-  }).catch(function(){NET.electionFor=null});
-}
-/* Assumir como anfitrião: o convidado promovido (transferência explícita
-   do anfitrião anterior ou vencedor da eleição) desliga os listeners de
-   convidado, lê as mãos de todos e o estado completo da partida — os
-   baralhos persistidos em game.decks e as jogadas em game.hsubs —,
-   reconstrói S e G e volta a rodar a partida: listeners de anfitrião,
-   broadcast, cronômetro, bots e revelação retomados do estado atual.
-   Se o anfitrião que saiu era o Czar, a rodada reinicia, como já
-   acontece quando o Czar sai. Na tela final, quem assume pode clicar
-   em 'Jogar de novo' normalmente. */
-function becomeHost(){
-  if(NET.mode!=='guest'||NET.migrating)return;
-  const gs=NET.guestState;if(!gs||!gs.meta||gs.meta.host!==NET.myPid)return;
-  NET.migrating=true;
-  const code=NET.code,myPid=NET.myPid,prevHostPid=NET.prevHostPid||null;
-  const ref=fbRef('rooms/'+code);if(!ref){NET.migrating=false;return}
-  detachListeners();
-  NET.connArmed=false;
-  NET.mode='host';
-  if(GUEST_WATCHDOG){clearInterval(GUEST_WATCHDOG);GUEST_WATCHDOG=null}
-  /* Novo anfitrião também sai pelo onDisconnect: se ESTA aba fechar, o
-     nó de jogador some e os restantes elegem o próximo anfitrião. A
-     presença é armada pelo padrão .info/connected (rearma a cada
-     reconexão) e o batimento volta a rodar, pra esta aba também provar
-     que está viva enquanto for a anfitriã da sala. */
-  armHostPresence();startHostHeartbeat();
-  clearInterval(timerInt);timerInt=null;clearTimeout(revealTimer);
-  const players0=Object.keys(gs.players||{}).map(function(k){return gs.players[k]}).sort(function(a,b){return (a.ord||0)-(b.ord||0)});
-  const room={code:gs.meta.code||code,name:gs.meta.name,pass:'',rules:gs.meta.rules,players:players0,host:myPid,creator:gs.meta.creator||myPid};
-  S={room:room,myId:myPid};
-  const iref=fbRef('roomIndex/'+code);if(iref){try{iref.update({hostUid:FB_UID||'',updatedAt:Date.now()})}catch(e){}}
-  /* As mãos são lidas JOGADOR POR JOGADOR (hands/<pid>), nunca o nó
-     hands inteiro: as regras do banco só liberam a leitura de cada mão
-     individualmente (pro dono da mão e pro anfitrião pelo hostUid) e
-     negam a leitura do nó hands — ler o nó inteiro voltava negado e o
-     novo anfitrião assumia com TODAS as mãos vazias: as cartas que os
-     convidados já tinham enviado eram recusadas (não constavam da mão
-     vazia), quem não tinha jogado não conseguia jogar e a rodada
-     congelava em 'Aguardando os jogadores'. */
-  const handReads=players0.map(function(p){return ref.child('hands/'+p.id).once('value').then(function(s){return[p.id,fbArr(s.val())]}).catch(function(){return[p.id,null]})});
-  Promise.all([Promise.all(handReads),ref.child('game').once('value').catch(function(){return null})]).then(function(rs){
-    if(NET.mode!=='host'||NET.code!==code||NET.myPid!==myPid)return;
-    const handsVal={};(rs[0]||[]).forEach(function(pair){if(pair&&pair[1])handsVal[pair[0]]=pair[1]});
-    const g=(rs[1]&&rs[1].val())||gs.game||null;
-    if(!g){G=null;hostListen(ref,code);NET.migrating=false;renderLobby();if(!document.getElementById('screen-lobby').classList.contains('active'))go('lobby');broadcast();toast('Você é o novo anfitrião — a sala continua');return}
-    const prevSel=(G&&G._mine&&Array.isArray(G.selected))?G.selected.slice():[];
-    const czarId=g.czarId||'';
-    /* O Czar da rodada NÃO muda na transferência: ele é localizado pelo
-       id gravado no estado da partida entre os jogadores que FICARAM
-       na sala. Só é dado como ausente se esse id não estiver entre
-       eles — e aí a rodada reinicia, como já acontece quando o Czar
-       sai. Se o id do estado vier vazio ou não bater, vale o Czar que
-       este aparelho já mostrava como convidado, se ele continua na
-       sala. Com o Czar presente, nunca cai pra "primeiro da lista". */
-    const guestCzarPid=(G&&G._mine&&typeof G.czarIdx==='number'&&players0[G.czarIdx])?players0[G.czarIdx].id:'';
-    let czarIdx=room.players.findIndex(function(p){return p.id===czarId});
-    if(czarIdx<0&&guestCzarPid)czarIdx=room.players.findIndex(function(p){return p.id===guestCzarPid});
-    const czarGone=czarIdx<0&&!!(czarId||guestCzarPid);
-    if(czarIdx<0)czarIdx=0;
-    const subsSrc=(Array.isArray(g.hsubs)&&g.hsubs.length)?fbArr(g.hsubs):fbArr(g.subs);
-    G={black:deckFromIdxBlack(g.decks&&g.decks.b),blackDiscard:deckFromIdxBlack(g.decks&&g.decks.bd),white:deckFromIdxWhite(g.decks&&g.decks.w),whiteDiscard:deckFromIdxWhite(g.decks&&g.decks.wd),round:g.round||1,czarIdx:czarIdx,hands:{},subs:subsSrc.map(function(s){return{playerId:s.playerId,cards:fbArr(s.cards)}}),selected:[],phase:g.phase||'choose',voting:!!g.voting,currentBlack:[g.black?g.black.t:'',g.black?g.black.n:1],revealed:g.revealed||0,winnerId:g.winnerId||null,winnerName:g.winnerName||null,over:!!g.over,overWinner:null,sid:++gameSeq,rgen:1,tookOver:true};
-    room.players.forEach(function(p){G.hands[p.id]=fbArr(handsVal[p.id])});
-    if(!handsVal[myPid]&&gs.myHand)G.hands[myPid]=fbArr(gs.myHand);
-    if(G.over){const ow=room.players.find(function(p){return p.id===g.overWinnerId})||room.players.find(function(p){return p.name===g.overWinnerName});if(ow)G.overWinner=ow}
-    /* Quem deve jogar nesta rodada é recalculado sobre quem FICOU na
-       sala e sobre o Czar resolvido acima — nada de esperar jogada de
-       quem já saiu, que era o que travava a revelação depois da
-       transferência. A regra de votação da rodada não muda. */
-    const czFinal=czar();
-    G.expectedIds=G.voting?room.players.filter(function(p){return p.id!==czFinal.id}).map(function(p){return p.id}):room.players.map(function(p){return p.id});
-    if(G.phase==='choose'&&!G.subs.some(function(s){return s.playerId===myPid})){const myHand=G.hands[myPid]||[];G.selected=prevSel.filter(function(i){return i<myHand.length})}
-    /* Antes de qualquer broadcast do novo anfitrião: confere os
-       baralhos reconstruídos contra mãos, jogadas e descartes, pra
-       nenhuma carta duplicar ou ressuscitar na partida retomada. */
-    sanitizeTakeoverDecks();
-    hostListen(ref,code);
-    NET.migrating=false;
-    NET.prevHostPid=null;
-    const prevInRoom=!!(prevHostPid&&prevHostPid!==myPid&&room.players.some(function(p){return p.id===prevHostPid}));
-    if(prevInRoom){handleGuestLeave(prevHostPid);resumeHostGame(g.timeLeft)}
+  let sent=0;
+  const targets={};
+  Object.keys(NET.peers||{}).forEach(function(pid){targets[pid]=1});
+  if(S&&S.room)S.room.players.forEach(function(p){if(!p.bot&&p.id!==NET.myPid)targets[p.id]=1});
+  if(NET.hostPid&&NET.mode==='guest')targets[NET.hostPid]=1;
+  Object.keys(targets).forEach(function(pid){
+    if(dcSendTo(pid,msg))sent++;
     else{
-      if(prevHostPid&&prevHostPid!==myPid){
-        ensureDecks();
-        if(G.hands[prevHostPid]){G.whiteDiscard.push.apply(G.whiteDiscard,G.hands[prevHostPid]);delete G.hands[prevHostPid]}
-        /* Na tela de resultado a jogada de quem saiu NÃO é removida: se
-           era a carta vencedora, ela continua verde, com o nome do
-           vencedor, na tela de quem ficou. */
-        if(G.phase!=='result'){
-          const ps=G.subs.find(function(s){return s.playerId===prevHostPid});
-          if(ps&&Array.isArray(ps.cards))G.whiteDiscard.push.apply(G.whiteDiscard,ps.cards);
-          G.subs=G.subs.filter(function(s){return s.playerId!==prevHostPid});
-        }
-      }
-      if(czarGone&&G.voting&&(G.phase==='choose'||G.phase==='reveal'||G.phase==='judge')){resetRoundAfterCzarLeft('O anfitrião saiu — rodada reiniciada com o novo anfitrião');toast('Você é o novo anfitrião — a partida continua');return}
-      if((G.phase==='reveal'||G.phase==='judge')&&!G.subs.length&&!G.over){resetRoundAfterCzarLeft('Um jogador saiu — rodada reiniciada');toast('Você é o novo anfitrião — a partida continua');return}
-      resumeHostGame(g.timeLeft);
+      if(!NET.pendingGame[pid])NET.pendingGame[pid]=[];
+      if(NET.pendingGame[pid].length<60)NET.pendingGame[pid].push(msg);
+      ensurePeerConn(pid);
     }
-    toast('Você é o novo anfitrião — a partida continua');
-  }).catch(function(){NET.migrating=false;if(NET.mode==='host'&&NET.code===code&&NET.myPid===myPid){NET.mode='guest';guestListen(ref,code)}});
+  });
+  return sent>0;
 }
-/* Retoma a apresentação e os motores da partida depois da troca de
-   anfitrião, conforme a fase atual: cronômetro continua do tempo que
-   estava no servidor, bots voltam a jogar, revelação continua no ritmo
-   escolhido e, na fase de resultado, o botão de próxima rodada volta
-   a ser do anfitrião (agora este aparelho). */
-function resumeHostGame(savedTimeLeft){
-  if(!G||!S||!S.room)return;
-  /* Primeiro ato do novo anfitrião: reparar as mãos que voltaram
-     vazias ou ausentes da leitura do servidor, distribuindo 8 cartas
-     do baralho reconstruído — antes de qualquer broadcast, pra mão
-     vazia nenhuma ser gravada por cima da salva. */
-  repairTakeoverHands();
-  const onEnd=document.getElementById('screen-end').classList.contains('active');
-  if(G.over&&(onEnd||endShown)){endShown=true;renderFinal();if(!onEnd)go('end');broadcast();return}
-  if(!document.getElementById('screen-game').classList.contains('active'))go('game');
-  if(G.phase==='choose'){
-    renderGame();
-    if(G.subs.some(function(s){return s.playerId===S.myId})||(roundVoting()&&isMyCzar()))showWaiting();
-    /* Recalcula a rodada a partir das jogadas já salvas (hsubs): se
-       todos os que deviam jogar já enviaram, a revelação dispara na
-       hora. Se o tempo já tinha esgotado quando o anfitrião caiu,
-       resolve sem congelar em 0s: com alguma jogada enviada, revela
-       as enviadas; sem nenhuma, reinicia a rodada. */
-    checkAllSubmitted();
-    if(G.phase==='choose'){
-      if(typeof savedTimeLeft==='number'&&savedTimeLeft<=0)resolveChooseTimeout();
-      else if(!timerInt)startTimer(savedTimeLeft);
-    }
-    scheduleBots();broadcast();checkAllSubmitted();
-  }else if(G.phase==='reveal'){
-    renderGame();
-    document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';
-    document.getElementById('judgeTitle').textContent='Revelando as cartas…';document.getElementById('revealBar').style.display='block';const rb=document.getElementById('resultBar');if(rb)rb.style.display='none';
-    renderSubs();updateRevealUI();broadcast();scheduleReveal(650);
-  }else if(G.phase==='judge'){
-    renderGame();
-    document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';
-    document.getElementById('revealBar').style.display='none';const rb2=document.getElementById('resultBar');if(rb2)rb2.style.display='none';
-    document.getElementById('judgeTitle').textContent=isMyCzar()?'Escolha a vencedora — não vale a sua carta':(czar().bot?czar().name+' está escolhendo…':'Aguardando o Czar…');
-    renderSubs();broadcast();
-    if(!timerInt)startTimer(savedTimeLeft);
-    if(czar().bot){const rid=G.round,sid=G.sid;setTimeout(function(){if(!G||G.sid!==sid||G.round!==rid||G.phase!=='judge')return;const el=eligibleSubs();const s=el[Math.floor(Math.random()*el.length)];if(s)pickWinner(s.playerId)},1500)}
-  }else if(G.phase==='result'){
-    renderGame();
-    document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';
-    document.getElementById('revealBar').style.display='none';document.getElementById('judgeTitle').textContent=G.winnerId?'Resultado da rodada':'Respostas da rodada';
-    renderSubs();const rb3=document.getElementById('resultBar');if(rb3)rb3.style.display='block';
-    const w=S.room.players.find(function(p){return p.id===G.winnerId});const wn=w?w.name:(G.winnerName||null);const rm=document.getElementById('resultMsg');if(rm)rm.textContent=wn?(wn+' venceu esta rodada'+(isInfinite()?' — partida infinita, sem pontos.':' · +1 ponto')):'Rodada sem votação — ninguém pontua.';
-    const nb2=document.getElementById('nextBtn2');if(nb2)nb2.textContent=G.over?'Ver o vencedor':'Próxima rodada';
-    syncNextControls();broadcast();
+function flushGameQueue(pid){
+  const q=NET.pendingGame[pid];
+  if(!q||!q.length)return;
+  NET.pendingGame[pid]=[];
+  q.forEach(function(m){if(!dcSendTo(pid,m)){if(!NET.pendingGame[pid])NET.pendingGame[pid]=[];if(NET.pendingGame[pid].length<60)NET.pendingGame[pid].push(m)}});
+}
+function p2pSend(targetPid,msg){
+  if(!NET.code)return;
+  msg.msgId=msg.msgId||('m'+Date.now().toString(36)+randHex(6));
+  msg.from=NET.myPid;msg.sessionId=NET.sessionId;msg.epoch=NET.epoch;
+  if(targetPid)msg.to=targetPid;
+  if(SIG_KINDS[msg.kind]){sigSend(targetPid,msg);return}
+  if(CONTROL_KINDS[msg.kind]){gameSend(targetPid,msg);sigSend(targetPid,msg);return}
+  /* Todo o resto é dado de jogo: SOMENTE WebRTC. */
+  gameSend(targetPid,msg);
+}
+function connectMesh(code){
+  /* Caminho 1 — MQTT (assíncrono; se o CDN falhar, o Nostr sustenta) */
+  const startMqtt=function(lib){
+    if(!lib||NET.code!==code)return;
+    NET.mqtt=MQTT_BROKERS.map(function(url){
+      let c=null;
+      try{c=lib.connect(url,{clientId:'cc2_'+myPid()+'_'+randHex(4),clean:true,reconnectPeriod:3000,connectTimeout:8000})}catch(e){return null}
+      if(!c)return null;
+      c.on('connect',function(){NET.mqttUp=true;try{c.subscribe([topicAll(),topicTo(NET.myPid),topicSig(NET.myPid)])}catch(e){}sendPresence();if(NET.mode==='guest')sendHello()});
+      c.on('close',function(){NET.mqttUp=(NET.mqtt||[]).some(function(x){return x&&x.connected})});
+      c.on('message',function(topic,payload){let msg=null;try{msg=JSON.parse(payload.toString())}catch(e){return}onP2PMessage(msg,'mqtt')});
+      c.on('error',function(){});
+      return c;
+    }).filter(Boolean);
+  };
+  if(typeof mqtt!=='undefined')startMqtt(mqtt);
+  else if(window.__mqttReady)window.__mqttReady.then(startMqtt);
+  /* Caminho 2 — Nostr (WebSocket puro, independente do MQTT) */
+  try{nostrConnect(code)}catch(e){}
+  NET.presenceTimer=setInterval(sendPresence,4000);
+  NET.watchTimer=setInterval(p2pWatchdog,2000);
+}
+function sendPresence(){if(!NET.code||P2P_CLOSING)return;const isH=!!(S&&S.room&&S.room.host===NET.myPid);sigSend(null,{kind:'presence',msgId:'pr'+Date.now().toString(36)+randHex(4),from:NET.myPid,sessionId:NET.sessionId,epoch:NET.epoch,isHost:isH,name:(IDENTITY&&IDENTITY.name)||'',ts:Date.now()})}
+function peerEntry(pid){if(!NET.peers[pid])NET.peers[pid]={pc:null,dc:null,dcOpen:false,makingOffer:false,connType:''};return NET.peers[pid]}
+function ensurePeerConn(pid){if(pid===NET.myPid)return;const p=peerEntry(pid);if(p.pc)return;let pc=null;try{pc=new RTCPeerConnection(RTC_CFG)}catch(e){return}p.pc=pc;pc.onicecandidate=function(ev){if(ev.candidate)sigSend(pid,{kind:'sig',sub:'ice',from:NET.myPid,to:pid,data:ev.candidate})};pc.onconnectionstatechange=function(){if(pc.connectionState==='connected'){try{pc.getStats().then(function(stats){let pair=null;stats.forEach(function(r){if(r.type==='candidate-pair'&&r.state==='succeeded'&&r.nominated)pair=r});if(pair&&pair.localCandidateId){const lc=stats.get(pair.localCandidateId);if(lc&&lc.candidateType==='relay'&&!NET.relayHint){NET.relayHint=true;refreshNetStatus()}}}).catch(function(){})}catch(e){}}if(pc.connectionState==='failed'||pc.connectionState==='disconnected'){if(NET.mode==='guest'&&S&&S.room&&S.room.host===pid)NET.hostLastSeen=Math.min(NET.hostLastSeen,Date.now()-13000)}};pc.ondatachannel=function(ev){wireDc(pid,ev.channel)};if(NET.myPid<pid){const dc=pc.createDataChannel('game');wireDc(pid,dc);pc.createOffer().then(function(o){return pc.setLocalDescription(o)}).then(function(){sigSend(pid,{kind:'sig',sub:'offer',from:NET.myPid,to:pid,data:pc.localDescription})}).catch(function(){})}}
+function wireDc(pid,dc){const p=peerEntry(pid);p.dc=dc;dc.onopen=function(){p.dcOpen=true;if(NET.mode==='guest'&&NET.hostPid===pid){NET.hostDcOpen=true;refreshNetStatus()}flushGameQueue(pid);if(NET.mode==='host')hostSendSnapTo(pid)};dc.onclose=function(){p.dcOpen=false;if(NET.hostPid===pid)NET.hostDcOpen=false};dc.onmessage=function(ev){let msg=null;try{msg=JSON.parse(ev.data)}catch(e){return}onP2PMessage(msg,'dc')}}
+function handleSig(msg){if(msg.to!==NET.myPid)return;const pid=msg.from;const p=peerEntry(pid);if(msg.sub==='ice'){if(p.pc&&msg.data){p.pc.addIceCandidate(new RTCIceCandidate(msg.data)).catch(function(){})}return}if(msg.sub==='offer'){ensurePeerConn(pid);const pc2=p.pc;if(!pc2)return;pc2.setRemoteDescription(new RTCSessionDescription(msg.data)).then(function(){return pc2.createAnswer()}).then(function(a){return pc2.setLocalDescription(a)}).then(function(){sigSend(pid,{kind:'sig',sub:'answer',from:NET.myPid,to:pid,data:pc2.localDescription})}).catch(function(){})}else if(msg.sub==='answer'){if(p.pc)p.pc.setRemoteDescription(new RTCSessionDescription(msg.data)).catch(function(){})}}
+function onP2PMessage(msg,via){
+  if(!msg||!msg.kind||msg.from===NET.myPid)return;
+  /* Regra de canal: dado de jogo que chegar por broker/relay é
+     DESCARTADO — estado da partida, mãos, actions e sucessão só
+     existem no canal direto WebRTC. Sinalização que chegar pelo
+     canal direto é redundante e também é descartada. */
+  if(GAME_KINDS[msg.kind]&&via!=='dc')return;
+  if(SIG_KINDS[msg.kind]&&via==='dc')return;
+  if(msg.msgId){if(NET.seen[msg.msgId])return;NET.seen[msg.msgId]=1;const keys=Object.keys(NET.seen);if(keys.length>600)delete NET.seen[keys[0]]}
+  if(msg.kind==='sig'){handleSig(msg);return}
+  if(msg.sessionId&&NET.sessionId&&msg.sessionId!==NET.sessionId&&(msg.kind==='snap'||msg.kind==='presence'||msg.kind==='succession'))return;
+  NET.lastSeen[msg.from]=Date.now();
+  if(msg.kind==='presence'){
+    if(NET.probing&&msg.isHost&&msg.from!==NET.myPid)NET.probeConflict=true;
+    if(msg.isHost){NET.hostPid=msg.from;NET.hostLastSeen=Date.now();if(NET.mode==='guest'&&msg.sessionId&&!NET.sessionId)NET.sessionId=msg.sessionId}
+    ensurePeerConn(msg.from);
+    if(NET.mode==='host')hostNotePresence(msg);
+    return;
   }
+  if(NET.mode==='host'){hostOnMessage(msg);return}
+  if(NET.mode==='guest'){guestOnMessage(msg)}
 }
+function sendHello(){if(NET.mode!=='guest')return;const rec=loadRoomRecord(NET.code);const resume=!!(rec&&rec.sessionId===NET.sessionIdGuess||rec&&rec.pid===NET.myPid);p2pSend(null,{kind:'hello',pid:NET.myPid,tokenHash:tokenHash(myToken()),name:NET.pendingName||((IDENTITY&&IDENTITY.name)||'Convidado'),resume:!!rec,lastEpoch:rec?rec.epoch:0,lastSeq:rec?rec.seq:0})}
+function hostNotePresence(msg){if(!S||!S.room)return;const pl=S.room.players.find(function(p){return p.id===msg.from});if(pl&&pl.away){pl.away=false;broadcast();if(document.getElementById('screen-lobby').classList.contains('active'))renderLobby()}}
+function hostOnMessage(msg){if(!S||!S.room)return;if(msg.kind==='hello')hostHandleHello(msg);else if(msg.kind==='action')hostHandleAction(msg);else if(msg.kind==='handreport'){if(NET.reports)NET.reports[msg.from]={hand:arrOf(msg.hand),subCards:arrOf(msg.subCards),submitted:!!msg.submitted}}else if(msg.kind==='leave')handleGuestLeave(msg.from)}
+function hostHandleHello(msg){const pid=msg.pid||msg.from;if(!pid)return;const th=msg.tokenHash||'';const name=String(msg.name||'Convidado').slice(0,18)||'Convidado';const r=S.room;const existing=r.players.find(function(p){return p.id===pid});if(existing){if(existing.th&&th&&existing.th!==th){p2pSend(pid,{kind:'reject',reason:'token',text:'A identidade deste aparelho não confere com a vaga guardada. Entre como jogador novo.'});return}existing.away=false;existing.name=name;if(!existing.th)existing.th=th;ensurePeerConn(pid);hostSendSnapTo(pid);if(G&&!G.hands[pid]){G.hands[pid]=[]}broadcast();toast(name+' voltou pra partida');return}if(NET.closed){p2pSend(pid,{kind:'reject',reason:'closed',text:'Sala encerrada. Peça pro anfitrião criar uma sala nova.'});return}if(r.players.length>=(r.rules.maxp||12)){p2pSend(pid,{kind:'reject',reason:'full',text:'Sala cheia.'});return}const np={id:pid,name:name,score:0,color:COLORS[r.players.length%COLORS.length],bot:false,th:th,ord:(r.players.reduce(function(m,p){return Math.max(m,p.ord||0)},0)+1)};r.players.push(np);if(G){if(!G.hands[pid])G.hands[pid]=[];while(G.hands[pid].length<HAND_SIZE){const dc=drawWhiteCard();if(dc===null||dc===undefined)break;G.hands[pid].push(dc)}}ensurePeerConn(pid);if(document.getElementById('screen-lobby').classList.contains('active'))renderLobby();broadcast();toast(name+' entrou na sala')}
+function hostHandleAction(msg){const pid=msg.from;const a=msg.action||{};if(!S.room.players.some(function(p){return p.id===pid}))return;if(a.type==='submit')hostSubmit(pid,arrOf(a.cards));else if(a.type==='pick'){if(G&&G.phase==='judge'&&czar().id===pid)pickWinner(a.playerId)}else if(a.type==='restart'){if(G&&G.over&&amHost()){S.room.players.forEach(function(p){p.score=0});startGame()}}else if(a.type==='leave')handleGuestLeave(pid)}
+function buildPublicSnap(){const r=S.room;const room={code:r.code,name:r.name,pass:'',rules:r.rules,players:r.players.map(function(p){return{id:p.id,name:p.name,score:p.score,color:p.color,bot:!!p.bot,th:p.th||'',ord:p.ord||0,away:!!p.away}}),host:r.host,creator:r.creator};if(!G||!G.currentBlack)return{room:room,screen:endShown?'end':'lobby',timeLeft:null,end:{winnerName:(G&&G.overWinner&&G.overWinner.name)||'',points:r.rules.points}};const cz=S.room.players[G.czarIdx%S.room.players.length];const subs=G.subs.map(function(s,i){if(G.phase==='choose')return{playerId:s.playerId,count:s.cards.length};if(G.phase==='reveal')return i<(G.revealed||0)?{playerId:s.playerId,cards:s.cards}:{playerId:s.playerId,cards:[]};return{playerId:s.playerId,cards:s.cards}});return{room:room,screen:endShown?'end':'game',timeLeft:timeLeft,end:{winnerName:(G.overWinner&&G.overWinner.name)||'',points:r.rules.points},game:{phase:G.phase,round:G.round,black:[G.currentBlack[0],G.currentBlack[1]],voting:!!G.voting,czarId:cz?cz.id:'',revealed:G.revealed||0,winnerId:G.winnerId||null,winnerName:G.winnerName||null,over:!!G.over,subs:subs}}}
+function hostSendSnapTo(pid){if(NET.mode!=='host'||!S||!S.room)return;const snap=buildPublicSnap();const hand=(G&&G.hands&&G.hands[pid])?G.hands[pid].slice():[];NET.seq++;p2pSend(pid,{kind:'snap',seq:NET.seq,snap:snap,hand:hand});hostSendSuccession()}
+function hostSendSuccession(){if(NET.mode!=='host'||!S||!S.room||!G||!G.currentBlack)return;const online=S.room.players.filter(function(p){return !p.bot&&p.id!==S.myId&&!p.away});if(!online.length)return;online.sort(function(a,b){return (a.ord||0)-(b.ord||0)});const succ=online[0];const pkg={players:S.room.players.map(function(p){return{id:p.id,name:p.name,score:p.score,color:p.color,bot:!!p.bot,th:p.th||'',ord:p.ord||0,away:!!p.away}}),host:S.room.host,creator:S.room.creator,rules:S.room.rules,roomName:S.room.name,decks:{w:deckIdxWhite(G.white),wd:deckIdxWhite(G.whiteDiscard),b:deckIdxBlack(G.black),bd:deckIdxBlack(G.blackDiscard)},hands:{},hsubs:G.subs.map(function(s){return{playerId:s.playerId,cards:s.cards}}),phase:G.phase,round:G.round,czarId:(S.room.players[G.czarIdx%S.room.players.length]||{}).id||'',voting:!!G.voting,black:G.currentBlack,revealed:G.revealed||0,winnerId:G.winnerId||null,winnerName:G.winnerName||null,over:!!G.over,overWinnerId:(G.overWinner&&G.overWinner.id)||null,expectedIds:G.expectedIds||[],timeLeft:timeLeft,epoch:NET.epoch,seq:NET.seq};S.room.players.forEach(function(p){pkg.hands[p.id]=(G.hands[p.id]||[]).slice()});p2pSend(succ.id,{kind:'succession',pkg:pkg})}
+function broadcast(){if(P2P_CLOSING)return;if(NET.mode!=='host'||!S||!S.room)return;NET.seq++;const snap=buildPublicSnap();S.room.players.forEach(function(p){if(p.bot||p.id===NET.myPid)return;const hand=(G&&G.hands&&G.hands[p.id])?G.hands[p.id].slice():[];p2pSend(p.id,{kind:'snap',seq:NET.seq,snap:snap,hand:hand})});hostSendSuccession();saveRoomRecord(snap,(G&&G.hands&&G.hands[NET.myPid])?G.hands[NET.myPid]:[]);refreshNetStatus()}
+function sendTick(){if(P2P_CLOSING)return;if(NET.mode!=='host')return;p2pSend(null,{kind:'tick',timeLeft:timeLeft})}
+function sendAction(msg){if(NET.mode!=='guest')return;p2pSend(NET.hostPid||null,{kind:'action',action:msg})}
+/* Vigia geral: convidado detecta anfitrião caído (sem presença/snapshot
+   há mais de 12s) e dispara a eleição; anfitrião marca ausente quem some
+   há mais de 20s, sem apagar a vaga — mão, placar e jogada ficam. */
+function p2pWatchdog(){if(P2P_CLOSING)return;const now=Date.now();if(NET.mode==='guest'){if(NET.hostPid&&NET.lastSnap&&now-Math.max(NET.hostLastSeen||0,NET.lastSnapAt||0)>12000){if(NET.electionFor&&now-(NET.electionAt||0)>9000)NET.electionFor=null;scheduleElection(NET.code,NET.hostPid)}return}if(NET.mode==='host'&&S&&S.room){let changed=false;S.room.players.forEach(function(p){if(p.bot||p.id===NET.myPid)return;const seen=NET.lastSeen[p.id]||0;if(!p.away&&seen&&now-seen>20000){p.away=true;changed=true;hostAwayChanged(p)}else if(!p.away&&!seen&&(NET.joinedAt&&now-NET.joinedAt>25000)){p.away=true;changed=true;hostAwayChanged(p)}});if(changed){if(document.getElementById('screen-lobby').classList.contains('active'))renderLobby();broadcast()}}}
+function hostAwayChanged(p){if(!G)return;if(G.phase==='choose'&&G.expectedIds&&G.expectedIds.includes(p.id)){G.expectedIds=G.expectedIds.filter(function(x){return x!==p.id});checkAllSubmitted()}if(roundVoting()&&czar()&&czar().id===p.id&&(G.phase==='choose'||G.phase==='reveal'||G.phase==='judge')){let gd=0;do{G.czarIdx=(G.czarIdx+1)%S.room.players.length;gd++}while((czar().bot||czar().away)&&gd<=S.room.players.length);resetRoundAfterCzarLeft('O Czar ficou ausente — rodada reiniciada com o próximo Czar')}}
+function hostSubmit(pid,cards){if(!G||G.phase!=='choose')return;if(!S.room.players.some(p=>p.id===pid))return;if(G.voting&&pid===czar().id)return;if(G.subs.some(s=>s.playerId===pid))return;const need=G.currentBlack[1];if(!Array.isArray(cards)||cards.length!==need)return;const hand=(G.hands[pid]||[]).slice();for(const c of cards){const i=hand.indexOf(c);if(i<0)return;hand.splice(i,1)}G.subs.push({playerId:pid,cards:cards.slice()});G.hands[pid]=hand;broadcast();checkAllSubmitted()}
+function handleGuestLeave(pid){if(!(S&&S.room&&S.room.players.some(p=>p.id===pid)))return;if(!S||!S.room)return;const r=S.room;const czarIdBefore=G?czar().id:null;const wasCzar=!!G&&czarIdBefore===pid;r.players=r.players.filter(p=>p.id!==pid);if(!G){renderLobby();broadcast();return}ensureDecks();if(G.hands&&G.hands[pid]){G.whiteDiscard.push(...G.hands[pid]);delete G.hands[pid]}if(G.phase!=='result'){const leavingSub=G.subs.find(s=>s.playerId===pid);if(leavingSub&&Array.isArray(leavingSub.cards))G.whiteDiscard.push(...leavingSub.cards);G.subs=G.subs.filter(s=>s.playerId!==pid)}if(wasCzar&&G.voting&&(G.phase==='choose'||G.phase==='reveal'||G.phase==='judge')){resetRoundAfterCzarLeft();return}if(czarIdBefore&&czarIdBefore!==pid){const ni=r.players.findIndex(p=>p.id===czarIdBefore);if(ni>=0)G.czarIdx=ni}if(G.phase==='choose'){const rem=G.expectedIds?r.players.filter(p=>G.expectedIds.includes(p.id)):[];if(!rem.length){resetRoundAfterCzarLeft('Um jogador saiu — rodada reiniciada');return}}if((G.phase==='reveal'||G.phase==='judge')&&!G.subs.length){resetRoundAfterCzarLeft('Um jogador saiu — rodada reiniciada');return}if(G.phase==='reveal'&&G.revealed>=G.subs.length&&G.subs.length)finishRevealPhase();if(document.getElementById('screen-lobby').classList.contains('active'))renderLobby();broadcast();checkAllSubmitted()}
+function resetRoundAfterCzarLeft(msg){clearTimeout(revealTimer);clearInterval(timerInt);ensureDecks();G.subs.forEach(s=>{if(G.hands[s.playerId])G.hands[s.playerId].push(...s.cards)});discardCurrentBlack();G.subs=[];G.selected=[];G.revealed=0;G.tookOver=false;G.winnerId=null;G.winnerName=null;G.phase='choose';if(G.czarIdx>=S.room.players.length)G.czarIdx=0;if(S.room.players.some(p=>!p.bot)){let gd=0;while(czar().bot&&gd<=S.room.players.length){G.czarIdx++;gd++}}G.voting=hasVoting();G.expectedIds=G.voting?S.room.players.filter(p=>p.id!==czar().id).map(p=>p.id):S.room.players.map(p=>p.id);G.currentBlack=drawBlack();refillHands();renderGame();startTimer();scheduleBots();if(G.voting&&isMyCzar())showWaiting();broadcast();toast(msg||'O Czar saiu — rodada reiniciada')}
+function guestOnMessage(msg){if(msg.kind==='snap'){if(msg.sessionId){if(!NET.sessionId)NET.sessionId=msg.sessionId;if(NET.sessionId!==msg.sessionId)return}if(typeof msg.epoch==='number'&&msg.epoch<NET.epoch)return;if(typeof msg.epoch==='number')NET.epoch=msg.epoch;NET.lastSnapAt=Date.now();NET.hostLastSeen=Date.now();const snap=msg.snap;if(!snap||!snap.room)return;NET.hostPid=snap.room.host;NET.lastSnap=snap;NET.lastHand=arrOf(msg.hand);NET.electionFor=null;const clone=JSON.parse(JSON.stringify(snap));if(clone.game){clone.game.myHand=NET.lastHand.slice();clone.game.submittedMe=clone.game.subs?clone.game.subs.some(function(s){return s.playerId===NET.myPid}):false}if(!S)S={room:null,myId:NET.myPid};applySnap(clone);saveRoomRecord(snap,NET.lastHand);if(NET.joinResolve){const r=NET.joinResolve;NET.joinResolve=null;if(NET.joinTimer){clearInterval(NET.joinTimer);NET.joinTimer=null}r(true)}return}if(msg.kind==='abdicate'){if(msg.newHost===NET.myPid)setTimeout(function(){if(NET.mode==='guest')becomeHost()},700);else{NET.hostPid=msg.newHost;NET.lastSnapAt=Date.now()}return}if(msg.kind==='claim-note'){NET.hostPid=msg.newHost;NET.lastSnapAt=Date.now();return}if(msg.kind==='tick'){const t=document.getElementById('timerText');if(t&&typeof msg.timeLeft==='number')t.textContent=Math.max(0,msg.timeLeft)+'s';return}if(msg.kind==='succession'){NET.succession=msg.pkg;try{localStorage.setItem('cc2_succ_'+NET.code,JSON.stringify(msg.pkg))}catch(e){}return}if(msg.kind==='handreq'){const myHand=(G&&G.hands&&G.hands[NET.myPid])?G.hands[NET.myPid].slice():NET.lastHand.slice();let subCards=[],submitted=false;if(G&&G.subs){const ms=G.subs.find(function(s){return s.playerId===NET.myPid});if(ms&&Array.isArray(ms.cards)&&ms.cards.length&&typeof ms.cards[0]==='string'){subCards=ms.cards.slice();submitted=true}}p2pSend(msg.from,{kind:'handreport',hand:myHand,subCards:subCards,submitted:submitted});return}if(msg.kind==='claim'){if(typeof msg.epoch==='number'&&msg.epoch>=NET.epoch){NET.epoch=msg.epoch;NET.hostPid=msg.from;NET.electionFor=null;NET.lastSnapAt=Date.now()}return}if(msg.kind==='closed'){clearRoomRecord(NET.code);try{localStorage.removeItem('cc2_succ_'+NET.code)}catch(e){}guestRoomClosed('Sala encerrada. Peça pro anfitrião criar uma sala nova.');return}if(msg.kind==='reject'){if(msg.reason==='token'&&!NET.tokenRetried){NET.tokenRetried=true;IDENTITY={pid:'p'+randHex(10),token:randHex(24),name:IDENTITY?IDENTITY.name:''};saveIdentity(IDENTITY);NET.myPid=IDENTITY.pid;toast('Identidade renovada — entrando como jogador novo');sendHello();return}if(NET.joinResolve){const r=NET.joinResolve;NET.joinResolve=null;if(NET.joinTimer){clearInterval(NET.joinTimer);NET.joinTimer=null}r(false,msg.text||'O anfitrião recusou a entrada.')}else toast(msg.text||'O anfitrião recusou a entrada.');return}}
+function guestRoomClosed(msg){destroyNet();clearInterval(timerInt);clearTimeout(revealTimer);G=null;S=null;endShown=false;toast(msg);go('home')}
+function scheduleElection(code,oldHostPid){if(NET.mode!=='guest'||!code||!S||!S.room)return;const key=code+'|'+(oldHostPid||'')+'|'+NET.epoch;if(NET.electionFor===key)return;NET.electionFor=key;NET.electionAt=Date.now();const now=Date.now();const candidates=S.room.players.filter(function(p){return !p.bot&&p.id!==oldHostPid&&((NET.lastSeen[p.id]||0)>now-15000||p.id===NET.myPid)}).sort(function(a,b){return (a.ord||0)-(b.ord||0)});if(!candidates.length)return;const h=parseInt(hash53(NET.sessionId+':'+NET.epoch+':'+(oldHostPid||''),3).slice(0,8),16);const chosen=candidates[h%candidates.length];if(chosen.id===NET.myPid){setTimeout(function(){if(NET.mode==='guest'&&NET.electionFor===key)becomeHost()},500+Math.floor(Math.random()*700))}else{setTimeout(function(){if(NET.mode==='guest'&&NET.electionFor===key){NET.electionFor=null;NET.epoch++;scheduleElection(code,oldHostPid)}},8000)}}
+function becomeHost(){if(NET.mode!=='guest')return;const code=NET.code,myPid=NET.myPid;const lastSnap=NET.lastSnap;let succ=NET.succession;if(!succ){try{const raw=localStorage.getItem('cc2_succ_'+code);if(raw)succ=JSON.parse(raw)}catch(e){}}NET.mode='host';NET.hostPid=myPid;NET.electionFor=null;P2P_CLOSING=false;clearInterval(timerInt);timerInt=null;clearTimeout(revealTimer);NET.epoch++;p2pSend(null,{kind:'claim',epoch:NET.epoch});const finishBecome=function(room,G2,savedTime){S={room:room,myId:myPid};G=G2;room.host=myPid;sanitizeTakeoverDecks();hostListenFixOrd(room);NET.joinedAt=Date.now();resumeHostGame(savedTime);broadcast();toast('Você é o novo anfitrião — a partida continua')};if(succ&&succ.players&&succ.hands){const room={code:code,name:succ.roomName||'Sala',pass:'',rules:succ.rules,players:succ.players.map(function(p){return{id:p.id,name:p.name,score:p.score,color:p.color,bot:!!p.bot,th:p.th||'',ord:p.ord||0,away:!!p.away}}),host:myPid,creator:succ.creator||myPid};let czarIdx=room.players.findIndex(function(p){return p.id===succ.czarId});const czarGone=czarIdx<0&&!!succ.czarId;if(czarIdx<0)czarIdx=0;const G2={black:deckFromIdxBlack(succ.decks&&succ.decks.b),blackDiscard:deckFromIdxBlack(succ.decks&&succ.decks.bd),white:deckFromIdxWhite(succ.decks&&succ.decks.w),whiteDiscard:deckFromIdxWhite(succ.decks&&succ.decks.wd),round:succ.round||1,czarIdx:czarIdx,hands:{},subs:(succ.hsubs||[]).map(function(s){return{playerId:s.playerId,cards:arrOf(s.cards)}}),selected:[],phase:succ.phase||'choose',voting:!!succ.voting,currentBlack:succ.black,revealed:succ.revealed||0,winnerId:succ.winnerId||null,winnerName:succ.winnerName||null,over:!!succ.over,overWinner:null,sid:++gameSeq,rgen:1,tookOver:true,expectedIds:succ.expectedIds||[]};room.players.forEach(function(p){G2.hands[p.id]=arrOf(succ.hands[p.id])});if(succ.overWinnerId){const ow=room.players.find(function(p){return p.id===succ.overWinnerId});if(ow)G2.overWinner=ow}if(czarGone&&G2.voting&&(G2.phase==='choose'||G2.phase==='reveal'||G2.phase==='judge')){S={room:room,myId:myPid};G=G2;room.host=myPid;sanitizeTakeoverDecks();resumeHostGame(succ.timeLeft);resetRoundAfterCzarLeft('O anfitrião saiu — rodada reiniciada com o novo anfitrião');broadcast();toast('Você é o novo anfitrião — a partida continua');return}finishBecome(room,G2,succ.timeLeft);return}
+if(!lastSnap||!lastSnap.room){destroyNet();G=null;S=null;go('home');toast('A sala se desfez — ninguém ficou online pra continuar.');return}
+NET.reports={};p2pSend(null,{kind:'handreq',epoch:NET.epoch});setTimeout(function(){if(NET.mode!=='host'||NET.code!==code)return;const room0=lastSnap.room;const room={code:code,name:room0.name,pass:'',rules:room0.rules,players:room0.players.map(function(p){return{id:p.id,name:p.name,score:p.score,color:p.color,bot:!!p.bot,th:p.th||'',ord:p.ord||0,away:!!p.away}}),host:myPid,creator:room0.creator||myPid};const g0=lastSnap.game;if(!g0){S={room:room,myId:myPid};G=null;renderLobby();go('lobby');broadcast();toast('Você é o novo anfitrião — a sala continua');return}let czarIdx=room.players.findIndex(function(p){return p.id===g0.czarId});if(czarIdx<0)czarIdx=0;const hands={};room.players.forEach(function(p){if(p.id===myPid)hands[p.id]=NET.lastHand.slice();else if(NET.reports&&NET.reports[p.id])hands[p.id]=NET.reports[p.id].hand.slice();else hands[p.id]=[]});const subs=[];if(g0.phase!=='choose'){arrOf(g0.subs).forEach(function(s){subs.push({playerId:s.playerId,cards:arrOf(s.cards)})})}else{room.players.forEach(function(p){const rp=NET.reports&&NET.reports[p.id];if(p.id===myPid){if(G&&G.subs){const ms=G.subs.find(function(s){return s.playerId===myPid});if(ms&&Array.isArray(ms.cards)&&typeof ms.cards[0]==='string')subs.push({playerId:myPid,cards:ms.cards.slice()})}}else if(rp&&rp.submitted&&rp.subCards.length)subs.push({playerId:p.id,cards:rp.subCards.slice()})})}const G2={black:[],blackDiscard:[],white:[],whiteDiscard:[],round:g0.round||1,czarIdx:czarIdx,hands:hands,subs:subs,selected:[],phase:g0.phase||'choose',voting:!!g0.voting,currentBlack:g0.black,revealed:g0.revealed||0,winnerId:g0.winnerId||null,winnerName:g0.winnerName||null,over:!!g0.over,overWinner:null,sid:++gameSeq,rgen:1,tookOver:true};const czF=room.players[czarIdx];G2.expectedIds=G2.voting?room.players.filter(function(p){return p.id!==(czF&&czF.id)}).map(function(p){return p.id}):room.players.map(function(p){return p.id});NET.reports=null;finishBecome(room,G2,lastSnap.timeLeft)},1600)}
+function hostListenFixOrd(room){room.players.forEach(function(p,i){if(!p.ord)p.ord=i+1})}
+function resumeHostGame(savedTimeLeft){if(!G||!S||!S.room)return;repairTakeoverHands();const onEnd=document.getElementById('screen-end').classList.contains('active');if(G.over&&(onEnd||endShown)){endShown=true;renderFinal();if(!onEnd)go('end');broadcast();return}if(!document.getElementById('screen-game').classList.contains('active'))go('game');if(G.phase==='choose'){renderGame();if(G.subs.some(function(s){return s.playerId===S.myId})||(roundVoting()&&isMyCzar()))showWaiting();checkAllSubmitted();if(G.phase==='choose'){if(typeof savedTimeLeft==='number'&&savedTimeLeft<=0)resolveChooseTimeout();else if(!timerInt)startTimer(savedTimeLeft)}scheduleBots();broadcast();checkAllSubmitted()}else if(G.phase==='reveal'){renderGame();document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';document.getElementById('judgeTitle').textContent='Revelando as cartas…';document.getElementById('revealBar').style.display='block';const rb=document.getElementById('resultBar');if(rb)rb.style.display='none';renderSubs();updateRevealUI();broadcast();scheduleReveal(650)}else if(G.phase==='judge'){renderGame();document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';document.getElementById('revealBar').style.display='none';const rb2=document.getElementById('resultBar');if(rb2)rb2.style.display='none';document.getElementById('judgeTitle').textContent=isMyCzar()?'Escolha a vencedora — não vale a sua carta':(czar().bot?czar().name+' está escolhendo…':'Aguardando o Czar…');renderSubs();broadcast();if(!timerInt)startTimer(savedTimeLeft);if(czar().bot){const rid=G.round,sid=G.sid;setTimeout(function(){if(!G||G.sid!==sid||G.round!==rid||G.phase!=='judge')return;const el=eligibleSubs();const s=el[Math.floor(Math.random()*el.length)];if(s)pickWinner(s.playerId)},1500)}}else if(G.phase==='result'){renderGame();document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';document.getElementById('revealBar').style.display='none';document.getElementById('judgeTitle').textContent=G.winnerId?'Resultado da rodada':'Respostas da rodada';renderSubs();const rb3=document.getElementById('resultBar');if(rb3)rb3.style.display='block';const w=S.room.players.find(function(p){return p.id===G.winnerId});const wn=w?w.name:(G.winnerName||null);const rm=document.getElementById('resultMsg');if(rm)rm.textContent=wn?(wn+' venceu esta rodada'+(isInfinite()?' — partida infinita, sem pontos.':' · +1 ponto')):'Rodada sem votação — ninguém pontua.';const nb2=document.getElementById('nextBtn2');if(nb2)nb2.textContent=G.over?'Ver o vencedor':'Próxima rodada';syncNextControls();broadcast()}}
+function joinOnline(code,name,err,btn,failJoin){destroyNet();P2P_CLOSING=false;NET.mode='guest';NET.code=code;NET.myPid=myPid();NET.pendingName=name;NET.sessionId='';NET.tokenRetried=false;if(IDENTITY){IDENTITY.name=name;saveIdentity(IDENTITY)}const rec=loadRoomRecord(code);const resumed=!!(rec&&rec.pid===NET.myPid);connectMesh(code);sendHello();let tries=0;NET.joinTimer=setInterval(function(){tries++;sendHello();if(btn)btn.textContent=NET.hostDcOpen?'Canal direto aberto — recebendo a partida…':'Conectando ao anfitrião… sinalização '+(NET.mqttUp?'MQTT ok':'MQTT…')+' · '+(NET.nostrUp?'Nostr ok ('+NET.nostrUp+' relays)':'Nostr…')+' · canal direto '+(NET.hostDcOpen?'aberto':'abrindo')+' ('+tries+')'},3000);NET.joinResolve=function(ok,msg){if(NET.joinTimer){clearInterval(NET.joinTimer);NET.joinTimer=null}if(btn){btn.disabled=false;btn.textContent='Entrar'}if(ok){toast(resumed?'Você voltou pra partida — seu progresso foi restaurado':'Você entrou na sala '+code)}else{failJoin(msg||'Não consegui entrar na sala. Tente de novo.')}};setTimeout(function(){if(NET.joinResolve){const r=NET.joinResolve;NET.joinResolve=null;r(false,'Não consegui abrir o canal direto (WebRTC) com o anfitrião dessa sala. Ele pode estar offline, a sala pode ter acabado, ou sua rede bloqueou a conexão direta e o retransmissor. Os dados do jogo nunca passam pelos servidores de sinalização, então sem o canal direto não dá pra entrar. Confira o código e toque em Entrar pra tentar de novo.')}},25000)}
+
 function applySnap(snap){if(document.getElementById('screen-home').classList.contains('active')&&S){guestRoomClosed('Você saiu da sala.');return}S.room=snap.room;S.myId=NET.myPid;if(snap.screen==='lobby'){G=null;renderLobby();if(!document.getElementById('screen-lobby').classList.contains('active'))go('lobby');return}if(snap.screen==='end'){document.getElementById('winnerTitle').textContent=(snap.end?snap.end.winnerName:'')+' venceu';document.getElementById('winnerText').textContent='Chegou a '+(snap.end?snap.end.points:S.room.rules.points)+' pontos.';renderFinal();if(!document.getElementById('screen-end').classList.contains('active'))go('end');return}const g=snap.game;const prevSel=(G&&G._mine)?G.selected.filter(i=>i<(g.myHand||[]).length):[];G={phase:g.phase,round:g.round,czarIdx:Math.max(0,S.room.players.findIndex(p=>p.id===g.czarId)),currentBlack:g.black,voting:!!g.voting,hands:{},subs:[],selected:prevSel,revealed:g.revealed,winnerId:g.winnerId,winnerName:g.winnerName||null,over:g.over,sid:0,rgen:0,_mine:true};G.hands[S.myId]=g.myHand||[];if(g.phase==='choose'){G.subs=g.subs.map(s=>({playerId:s.playerId,cards:new Array(s.count||0)}))}else{G.subs=g.subs}if(!document.getElementById('screen-game').classList.contains('active'))go('game');renderGame();document.getElementById('timerText').textContent=snap.timeLeft!=null?snap.timeLeft+'s':'';if(g.phase==='choose'){if(g.submittedMe||(roundVoting()&&isMyCzar()))showWaiting()}else{document.getElementById('phaseChoose').style.display='none';document.getElementById('phaseJudge').style.display='flex';document.getElementById('phaseResult').style.display='none';const rb=document.getElementById('resultBar');if(g.phase==='reveal'){document.getElementById('judgeTitle').textContent='Revelando as cartas…';document.getElementById('revealBar').style.display='block';if(rb)rb.style.display='none';renderSubs();updateRevealUI()}else if(g.phase==='judge'){document.getElementById('revealBar').style.display='none';if(rb)rb.style.display='none';document.getElementById('judgeTitle').textContent=isMyCzar()?'Escolha a vencedora — não vale a sua carta':(czar().bot?czar().name+' está escolhendo…':'Aguardando o Czar…');renderSubs()}else if(g.phase==='result'){document.getElementById('revealBar').style.display='none';document.getElementById('judgeTitle').textContent=g.winnerId?'Resultado da rodada':'Respostas da rodada';renderSubs();if(rb)rb.style.display='block';const w=S.room.players.find(p=>p.id===g.winnerId);const wn=w?w.name:(g.winnerName||null);const rm=document.getElementById('resultMsg');if(rm)rm.textContent=wn?(wn+' venceu esta rodada'+(isInfinite()?' — partida infinita, sem pontos.':' · +1 ponto')):'Rodada sem votação — ninguém pontua.';const nb2=document.getElementById('nextBtn2');if(nb2)nb2.textContent=g.over?'Ver o vencedor':'Próxima rodada';syncNextControls()}}}
 ensureDemo();
-(function(){try{const c=((new URLSearchParams(location.search)).get('sala')||'').replace(/\D/g,'').slice(0,6);if(c.length===6){document.getElementById('j_code').value=c;go('join');toast('Código da sala já preenchido — digite seu nome e toque em Entrar')}}catch(e){}})();
+(function(){try{IDENTITY=loadIdentity();const c=((new URLSearchParams(location.search)).get('sala')||'').replace(/\D/g,'').slice(0,6);let code=c;let rec=code?loadRoomRecord(code):null;if(!code){try{const last=localStorage.getItem('cc2_last_code');if(last){code=last;rec=loadRoomRecord(code)}}catch(e){}}if(code&&code.length===6){document.getElementById('j_code').value=code;if(rec&&rec.name)document.getElementById('j_name').value=rec.name;else if(IDENTITY.name)document.getElementById('j_name').value=IDENTITY.name;go('join');const rb=document.getElementById('resumeBox');if(rec&&rec.pid===myPid()&&rb){rb.style.display='block';const rt=document.getElementById('resumeText');if(rt)rt.textContent='Você tem uma partida guardada neste aparelho na sala '+code+(rec.name?' como '+rec.name:'')+'.';const rbtn=document.getElementById('resumeBtn');if(rbtn)rbtn.textContent='Voltar pra partida'+(rec.name?' como '+rec.name:'')}if(c)toast('Código da sala já preenchido — digite seu nome e toque em Entrar');if(rec&&rec.snap&&(rec.snap.screen==='game'||rec.snap.screen==='end')&&Date.now()-(rec.ts||0)<2*60*60*1000){const nm=document.getElementById('j_name').value.trim()||rec.name||'Convidado';const err=document.getElementById('joinError');const btn=document.getElementById('joinBtn');btn.disabled=true;btn.textContent='Voltando pra partida…';joinOnline(code,nm,err,btn,function(msg){btn.disabled=false;btn.textContent='Entrar';err.style.display='block';err.textContent=msg})}}}catch(e){}})();
 </script>
 </body>
 </html>
