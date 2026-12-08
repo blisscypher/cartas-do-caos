@@ -15,4 +15,5 @@ Link curto: https://is.gd/cartasdacaos
 - Se o anfitrião cair, outro jogador assume a sala automaticamente
 - Fechou o navegador sem sair? Ao voltar pelo código ou link, você retoma seu lugar e seu progresso na partida
 - Sem cronômetro pra jogar a carta: a rodada espera todo mundo
+- Com 3 ou mais pessoas, todo mundo vota na carta favorita (sem votar na própria); a mais votada vence a rodada — empate não pontua ninguém
 - Bots disponíveis pro anfitrião testar, e modo local no mesmo aparelho
