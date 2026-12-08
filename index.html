@@ -273,7 +273,7 @@ body.dyn-xlow h1{font-size:23px}
     <label class="field">Seu nome <input id="j_name" required maxlength="18" placeholder="Seu nome"></label>
     <label class="field">Código da sala <input id="j_code" required maxlength="6" inputmode="numeric" autocomplete="off" placeholder="123456" style="letter-spacing:.2em"></label>
     <div id="joinError" class="error"></div>
-    <div id="resumeBox" style="display:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px"><p id="resumeText" style="margin-bottom:8px"></p><button class="btn btn-primary" type="button" id="resumeBtn" onclick="resumeToRoom()">Voltar pra partida</button></div>
+    <div id="resumeBox" style="display:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px"><p id="resumeText" style="margin-bottom:8px"></p><div style="display:grid;gap:7px"><button class="btn btn-primary" type="button" id="resumeBtn" onclick="resumeToRoom()">Voltar pra partida</button><button class="btn" type="button" id="abandonBtn" onclick="showAbandonConfirm()">Sair da partida de vez</button></div><div id="abandonConfirm" style="display:none;margin-top:9px;border-top:1px solid var(--line);padding-top:9px"><p style="margin-bottom:8px;color:var(--text);font-weight:600">Sair de vez dessa partida? Você perde seu lugar e seu progresso nela.</p><div style="display:grid;grid-template-columns:1fr 1fr;gap:7px"><button class="btn" type="button" onclick="hideAbandonConfirm()">Cancelar</button><button class="btn btn-primary" type="button" id="abandonConfirmBtn" onclick="abandonSavedRoom()">Sair de vez</button></div></div></div>
     <button class="btn btn-primary" type="submit" id="joinBtn">Entrar</button>
     <button class="link" type="button" onclick="fillDemo()">Usar sala demo — código 123456</button>
   </form>
@@ -1144,7 +1144,7 @@ function myToken(){if(!IDENTITY)IDENTITY=loadIdentity();return IDENTITY.token}
    esses reassumem a sala do registro salvo (ver doRehostRoom). */
 function saveRoomRecord(snap,hand){if(!NET.code||!NET.myPid)return;try{const rec={code:NET.code,sessionId:NET.sessionId,pid:NET.myPid,token:myToken(),name:(IDENTITY&&IDENTITY.name)||'',epoch:NET.epoch,seq:NET.seq,snap:snap||NET.lastSnap||null,hand:hand||NET.lastHand||[],ts:Date.now()};localStorage.setItem('cc2_last_code',NET.code);localStorage.setItem('cc2_room_'+NET.code,JSON.stringify(rec))}catch(e){}}
 function loadRoomRecord(code){try{const raw=localStorage.getItem('cc2_room_'+code);if(!raw)return null;const o=JSON.parse(raw);return (o&&o.code===code)?o:null}catch(e){return null}}
-function clearRoomRecord(code){try{localStorage.removeItem('cc2_room_'+(code||NET.code))}catch(e){}}
+function clearRoomRecord(code){const c=code||NET.code;if(!c)return;try{localStorage.removeItem('cc2_room_'+c)}catch(e){}try{localStorage.removeItem('cc2_succ_'+c)}catch(e){}try{if(localStorage.getItem('cc2_last_code')===c)localStorage.removeItem('cc2_last_code')}catch(e){}}
 /* Baralhos no pacote de sucessão vão como índices das listas WHITE/BLACK
    (mesma ordem em todos os aparelhos, porque o código é o mesmo). */
 function arrOf(v){if(!v)return[];if(Array.isArray(v))return v.slice();return Object.keys(v).sort(function(a,b){return (parseInt(a,10)||0)-(parseInt(b,10)||0)}).map(function(k){return v[k]})}
@@ -1244,6 +1244,65 @@ function createLocalRoom(){const name=document.getElementById('c_name').value.tr
 function createRoom(e){e.preventDefault();const name=document.getElementById('c_name').value.trim()||'Você';const roomName='Sala de '+name;const points=segVal('points'),reveal=segStr('reveal');const err=document.getElementById('createError');err.style.display='none';const btn=document.getElementById('createBtn');if(IDENTITY){IDENTITY.name=name;saveIdentity(IDENTITY)}btn.disabled=true;btn.textContent='Criando sala…';let tries=0;function attemptCreate(){tries++;const code=genCode();destroyNet();P2P_CLOSING=false;NET.mode='host';NET.code=code;NET.myPid=myPid();NET.sessionId='s'+randHex(10);NET.epoch=0;NET.seq=0;NET.closed=false;NET.joinedAt=Date.now();const room={code:code,name:roomName,pass:'',rules:defaults(points,reveal),players:[{id:NET.myPid,name:name,score:0,color:COLORS[5],th:tokenHash(myToken()),ord:1}],host:NET.myPid,creator:NET.myPid};rooms[code]=room;S={room:room,myId:NET.myPid};endShown=false;connectMesh(code);NET.probing=true;NET.probeConflict=false;setTimeout(function(){NET.probing=false;if(NET.probeConflict&&tries<5){attemptCreate();return}btn.disabled=false;btn.textContent='Criar sala';saveRoomRecord(null,[]);renderLobby();go('lobby');toast('Sala criada! Sua conexão hospeda a sala — manda o link ou o código '+code+' pros amigos')},3000)}attemptCreate()}
 function joinRoom(e){e.preventDefault();ensureDemo();const code=document.getElementById('j_code').value.replace(/\D/g,'').slice(0,6);const name=document.getElementById('j_name').value.trim()||'Convidado';const err=document.getElementById('joinError');if(code===DEMO_CODE){const room=rooms[code];if(room.players.length>=room.rules.maxp){err.style.display='block';err.textContent='Sala cheia.';return}err.style.display='none';const me={id:'me'+Date.now()+(++idSeq)+Math.floor(Math.random()*99999),name,score:0,color:COLORS[4]};const claimHost=!room.host&&room.players.length===0;room.players.push(me);if(claimHost){room.host=me.id;room.creator=me.id}destroyNet();NET.mode='local';S={room,myId:me.id};renderLobby();go('lobby');return}if(code.length!==6){err.style.display='block';err.textContent='Digite o código de 6 dígitos da sala.';return}err.style.display='none';const btn=document.getElementById('joinBtn');btn.disabled=true;btn.textContent='Procurando o anfitrião…';function failJoin(msg){btn.disabled=false;btn.textContent='Entrar';err.style.display='block';err.textContent=msg}joinOnline(code,name,err,btn,failJoin)}
 function resumeToRoom(){const code=document.getElementById('j_code').value.replace(/\D/g,'').slice(0,6);const rec=code?loadRoomRecord(code):null;const name=document.getElementById('j_name').value.trim()||(rec?rec.name:'')||'Convidado';if(code.length!==6)return;const err=document.getElementById('joinError');err.style.display='none';const btn=document.getElementById('joinBtn');btn.disabled=true;btn.textContent='Voltando pra partida…';function failJoin(msg){btn.disabled=false;btn.textContent='Entrar';err.style.display='block';err.textContent=msg}joinOnline(code,name,err,btn,failJoin)}
+function showAbandonConfirm(){const c=document.getElementById('abandonConfirm');if(c)c.style.display='block';const b=document.getElementById('abandonBtn');if(b)b.style.display='none'}
+function hideAbandonConfirm(){const c=document.getElementById('abandonConfirm');if(c)c.style.display='none';const b=document.getElementById('abandonBtn');if(b)b.style.display=''}
+function finishAbandon(code){try{clearRoomRecord(code)}catch(e){}try{destroyNet()}catch(e){}G=null;S=null;endShown=false;clearInterval(timerInt);timerInt=null;clearTimeout(revealTimer);const rb=document.getElementById('resumeBox');if(rb)rb.style.display='none';hideAbandonConfirm();const jb=document.getElementById('joinBtn');if(jb){jb.disabled=false;jb.textContent='Entrar'}const je=document.getElementById('joinError');if(je)je.style.display='none';const jc=document.getElementById('j_code');if(jc&&jc.value.replace(/\D/g,'').slice(0,6)===code)jc.value='';go('home');toast('Você saiu da partida.')}
+let abandonInFlight=false;
+function abandonSavedRoom(){
+  if(abandonInFlight)return;
+  const codeInput=(document.getElementById('j_code').value||'').replace(/\D/g,'').slice(0,6);
+  let code=codeInput;
+  if(!code){try{code=localStorage.getItem('cc2_last_code')||''}catch(e){}}
+  if(!code&&NET.code)code=NET.code;
+  if(!code||code.length!==6){finishAbandon(code);return}
+  const rec=loadRoomRecord(code);
+  const confirmBtn=document.getElementById('abandonConfirmBtn');if(confirmBtn){confirmBtn.disabled=true;confirmBtn.textContent='Saindo…'}
+  const resumeBtn=document.getElementById('resumeBtn');if(resumeBtn)resumeBtn.disabled=true;
+  const abandonBtn=document.getElementById('abandonBtn');if(abandonBtn)abandonBtn.disabled=true;
+  /* Já conectado nesta sala (inclui o auto-resume em andamento ou já
+     sentado): usa a saída explícita normal, que avisa o anfitrião /
+     entrega o posto / encerra a sala — e agora sempre apaga o registro. */
+  if(NET.code===code&&(NET.mode==='host'||NET.mode==='guest')&&(S||NET.joinResolve||NET.seated)){
+    abandonInFlight=true;
+    if(NET.joinResolve){const r=NET.joinResolve;NET.joinResolve=null;if(NET.joinTimer){clearInterval(NET.joinTimer);NET.joinTimer=null}}
+    if(S&&(NET.mode==='host'||NET.mode==='guest')){try{leaveRoom()}catch(e){}}
+    setTimeout(function(){abandonInFlight=false;if(confirmBtn){confirmBtn.disabled=false;confirmBtn.textContent='Sair de vez'}if(resumeBtn)resumeBtn.disabled=false;finishAbandon(code)},450);
+    return;
+  }
+  /* Sem conexão ativa: remoção local imediata no essencial, com uma
+     tentativa curta (máx. ~1,6s) de avisar a sala — nunca trava. */
+  abandonInFlight=true;
+  let isHostAuthority=false;
+  try{isHostAuthority=!!(rec&&rec.snap&&rec.snap.room&&(rec.snap.room.host===rec.pid||rec.snap.room.creator===rec.pid))}catch(e){}
+  if(!isHostAuthority){try{const raw=localStorage.getItem('cc2_succ_'+code);if(raw){const pkg=JSON.parse(raw);if(pkg&&(pkg.host===myPid()||pkg.creator===myPid()))isHostAuthority=true}}catch(e){}}
+  /* Apaga já o registro local: mesmo se a rede falhar, o cartão some. */
+  clearRoomRecord(code);
+  let finished=false;
+  const done=function(){if(finished)return;finished=true;abandonInFlight=false;if(confirmBtn){confirmBtn.disabled=false;confirmBtn.textContent='Sair de vez'}if(resumeBtn)resumeBtn.disabled=false;finishAbandon(code)};
+  try{
+    destroyNet();P2P_CLOSING=false;
+    NET.mode='guest';NET.code=code;NET.myPid=myPid();NET.sessionId=(rec&&rec.sessionId)||'';NET.epoch=(rec&&typeof rec.epoch==='number')?rec.epoch:0;NET.seated=false;
+    connectMesh(code);
+    sendPresence();
+    if(isHostAuthority){
+      /* Autoridade sobre sala vazia: 'closed' é mensagem de controle —
+         vai também pela sinalização, sem precisar de canal direto. */
+      P2P_CLOSING=false;
+      p2pSend(null,{kind:'closed'});
+      setTimeout(done,1200);
+    }else{
+      /* Convidado: tenta abrir o canal com o anfitrião por até 1,6s;
+         se abrir, manda a saída explícita; se não, encerra local. */
+      sendHello();
+      const started=Date.now();
+      const poll=setInterval(function(){
+        if(NET.hostDcOpen&&NET.hostPid){clearInterval(poll);try{p2pSend(NET.hostPid,{kind:'action',action:{type:'leave'}});p2pSend(null,{kind:'leave'})}catch(e){}setTimeout(done,350);return}
+        if(Date.now()-started>1600){clearInterval(poll);done()}
+      },200);
+      setTimeout(function(){clearInterval(poll);done()},2100);
+    }
+  }catch(e){done()}
+}
 function renderLobby(){fixHost();const r=S.room;document.getElementById('lobbyTitle').textContent=r.name;document.getElementById('lobbyCode').textContent=r.code;const ll=document.getElementById('lobbyLink');if(ll)ll.textContent=NET.mode==='local'?'':joinLink();const ns=document.getElementById('netStatus');if(ns)ns.textContent=NET.mode==='host'?hostStatusText():NET.mode==='guest'?guestStatusText():'Sala local — só neste aparelho (bots pra testar).';document.getElementById('playerCount').textContent=r.players.length;document.getElementById('lobbyPlayers').innerHTML=r.players.map(p=>`<div class="player"><span><span class="dot" style="background:${p.color}">${esc(p.name).slice(0,1).toUpperCase()}</span>${esc(p.name)}</span><span style="color:var(--muted);font-size:13px">${p.id===r.host?'Anfitrião':p.bot?'Bot':p.id===S.myId?'Você':''}${p.away?' · ausente':''}</span></div>`).join('');const sb=document.getElementById('startBtn');sb.disabled=!amHost()||r.players.length<1;sb.textContent=amHost()?'Começar partida':'Aguardando o anfitrião começar';const ab=document.getElementById('addBotBtn');ab.disabled=r.players.length>=r.rules.maxp;ab.style.display=NET.mode==='guest'?'none':'';syncRevealSegs();applyDynamicLayout()}
 function joinLink(){return 'https://blisscypher.github.io/cartas-do-caos/?sala='+(S?S.room.code:'')}
 function copyText(txt,okMsg){if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(()=>toast(okMsg)).catch(()=>toast(txt));else toast(txt)}
@@ -1301,7 +1360,7 @@ function showEnd(w){endShown=true;document.getElementById('winnerTitle').textCon
 function restartSameRoom(){if(NET.mode==='guest'){sendAction({type:'restart'});toast('Aguardando o anfitrião reiniciar');return}S.room.players.forEach(p=>p.score=0);startGame()}
 function leaveRoom(){
   clearInterval(timerInt);timerInt=null;clearTimeout(revealTimer);gameSeq++;
-  const wasMode=NET.mode,code=NET.code;
+  const wasMode=NET.mode,code=NET.code||(S&&S.room?S.room.code:'');
   if(wasMode==='host'&&code&&S&&S.room){
     const humansLeft=S.room.players.filter(function(p){return !p.bot&&p.id!==S.myId});
     if(humansLeft.length){
@@ -1327,9 +1386,15 @@ function leaveRoom(){
     clearRoomRecord(code);
     try{localStorage.removeItem('cc2_succ_'+code)}catch(e){}
   }
+  /* Saída explícita = definitiva em TODOS os modos: apaga o registro
+     salvo desta sala neste aparelho, pra o cartão "Voltar pra partida"
+     nunca reaparecer depois de sair pelo botão. Fechar a aba sem sair
+     NÃO passa por aqui — a vaga continua guardada pra reentrar. */
+  if(code)clearRoomRecord(code);
   destroyNet();
   if(wasMode==='local'&&S&&S.room){
     const r=S.room;const wasHost=r.host===S.myId;
+    if(r.code)clearRoomRecord(r.code);
     r.players=r.players.filter(p=>p.id!==S.myId);
     const humansLeft=r.players.filter(p=>!p.bot);
     if(wasHost&&humansLeft.length){const nh=humansLeft[Math.floor(Math.random()*humansLeft.length)];r.host=nh.id;r.creator=nh.id;toast(nh.name+' é o novo anfitrião — a partida continua sem você')}
